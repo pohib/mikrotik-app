@@ -289,3 +289,32 @@ def test_network_map_fit_uses_explicit_scene_rect(qt_app):
         assert view.transform().m11() > 0
     finally:
         view.close()
+
+
+
+def test_discord_and_cloudflare_vpn_presets_cover_service_endpoints():
+    discord = manager.PRESETS["Discord"]
+    cloudflare = manager.PRESETS["Cloudflare"]
+
+    assert {
+        "discord.com", "discord.gg", "discordapp.com", "discordapp.net",
+        "discord.media", "discordcdn.com", "discordstatus.com",
+    }.issubset(set(discord))
+    assert {
+        "cloudflare.com", "cloudflare-dns.com", "security.cloudflare-dns.com",
+        "family.cloudflare-dns.com", "one.one.one.one", "workers.dev",
+        "pages.dev", "trycloudflare.com",
+    }.issubset(set(cloudflare))
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "1.1.1.3", "1.0.0.3"],
+)
+def test_cloudflare_dns_resolver_ips_are_valid_vpn_targets(address):
+    assert manager.normalize_target(address) == (f"{address}/32", "IPv4-адрес")
+
+
+def test_cloudflare_preset_does_not_route_shared_cloudflare_cdn_ranges():
+    cloudflare = manager.PRESETS["Cloudflare"]
+    assert not any("/" in target for target in cloudflare)

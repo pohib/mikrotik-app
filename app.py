@@ -46,13 +46,29 @@ DOH_PRESETS = {
 
 PRESETS = {
     "YouTube": ["youtube.com", "youtube-nocookie.com", "youtu.be", "googlevideo.com", "ytimg.com", "youtubei.googleapis.com", "youtube.googleapis.com", "yt3.ggpht.com"],
-    "Discord": ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com"],
+    "Discord": [
+        "discord.com", "discord.gg", "discordapp.com", "discordapp.net",
+        "discord.media", "discordcdn.com", "discordstatus.com", "discord.gift",
+        "discord.new", "discord.store", "discord.co",
+    ],
     "ChatGPT / OpenAI": ["chatgpt.com", "chat.openai.com", "openai.com", "auth.openai.com", "api.openai.com", "platform.openai.com", "oaistatic.com", "oaiusercontent.com"],
     "Claude": ["claude.ai", "anthropic.com", "claudeusercontent.com"],
     "WhatsApp": ["whatsapp.com", "whatsapp.net", "wa.me"],
     "Telegram": ["telegram.org", "t.me", "telegram.me", "telegra.ph", "91.108.56.0/22", "91.108.4.0/22", "91.108.8.0/22", "91.108.16.0/22", "91.108.12.0/22", "149.154.160.0/20", "91.105.192.0/23", "91.108.20.0/22", "185.76.151.0/24"],
     "Netflix": ["netflix.com", "netflix.net", "nflxvideo.net", "nflximg.net", "nflximg.com", "nflxso.net", "nflxext.com"],
-    "Cloudflare services": ["cloudflare.com", "cloudflare-dns.com", "one.one.one.one"],
+    # Cloudflare-owned services and public DNS endpoints. Do not add Cloudflare's
+    # shared CDN address ranges here: they also carry unrelated customer traffic.
+    "Cloudflare": [
+        "cloudflare.com", "cloudflare-dns.com", "security.cloudflare-dns.com",
+        "family.cloudflare-dns.com", "one.one.one.one",
+        "cloudflarestatus.com", "cloudflareclient.com", "api.cloudflareclient.com",
+        "engage.cloudflareclient.com", "connectivity.cloudflareclient.com",
+        "cloudflare-gateway.com", "cloudflareaccess.com", "cloudflare-ech.com",
+        "cloudflareinsights.com", "cloudflarestorage.com", "r2.cloudflarestorage.com",
+        "cloudflarestream.com", "videodelivery.net", "cf-ipfs.com",
+        "workers.dev", "pages.dev", "trycloudflare.com",
+        "1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "1.1.1.3", "1.0.0.3",
+    ],
     "Instagram": ["instagram.com", "i.instagram.com", "graph.instagram.com", "cdninstagram.com", "fbcdn.net", "instagram.fna.fbcdn.net"],
     "TikTok": ["tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com", "ibytedtos.com", "ipstatp.com", "byteimg.com", "muscdn.com"],
 }

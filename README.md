@@ -1,5 +1,12 @@
 # MikroTik VPN Manager — v1.10.0
 
+## VPN routing presets
+
+- **Discord** includes the main web, API, CDN, media, invite and status domains.
+- **Cloudflare** includes Cloudflare-owned service/platform domains, Cloudflare DNS-over-HTTPS endpoints and the public resolver IPv4 addresses (1.1.1.1/1.0.0.1 plus malware/family-filter variants).
+- Cloudflare's shared CDN IP ranges are intentionally excluded: routing those ranges would also send unrelated websites and customer services through the VPN.
+- Presets only add targets to the application's local selection. Router changes remain staged and require the existing preview and explicit apply confirmation.
+
 ## v1.10.0 — Detached topology workspace and theme fixes
 
 - Fixed the LAN topology canvas background by applying the active theme to both the graphics scene and every attached view; Default is explicitly dark, Dark is charcoal and Light is pale.

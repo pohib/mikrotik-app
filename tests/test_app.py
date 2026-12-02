@@ -255,6 +255,51 @@ def test_wan_fallback_routes_use_main_table_scope_for_recursive_gateway_resoluti
     assert "target-scope=30" in commands[4]
     assert "target-scope=30" in commands[5]
 
+
+def test_failover_reconciles_partial_legacy_routes_and_repairs_wan_scope():
+    initial = (
+        '0 As comment=FuryNet default route dst-address=0.0.0.0/0 routing-table=vpn gateway=furynet-wg immediate-gw=furynet-wg distance=1\n'
+        '1 Is comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 immediate-gw= check-gateway=ping distance=2 target-scope=11\n'
+        '2 Is comment=VPN-MANAGER-WAN-FALLBACK-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8 immediate-gw= check-gateway=ping distance=2 target-scope=11\n'
+        '3 As comment=VPN-MANAGER-WG-PROBE-1 dst-address=1.1.1.1/32 routing-table=vpn gateway=furynet-wg scope=10\n'
+        '4 As comment=VPN-MANAGER-WG-PROBE-2 dst-address=8.8.8.8/32 routing-table=vpn gateway=furynet-wg scope=10'
+    )
+    verified = (
+        '0 As comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 immediate-gw=furynet-wg check-gateway=ping distance=1 target-scope=11\n'
+        '1 As comment=VPN-MANAGER-DEFAULT-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8 immediate-gw=furynet-wg check-gateway=ping distance=1 target-scope=11\n'
+        '2 s comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1@main immediate-gw=192.168.1.1%WAN check-gateway=ping distance=2 target-scope=30\n'
+        '3 s comment=VPN-MANAGER-WAN-FALLBACK-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8@main immediate-gw=192.168.1.1%WAN check-gateway=ping distance=2 target-scope=30\n'
+        '4 As comment=VPN-MANAGER-WG-PROBE-1 dst-address=1.1.1.1/32 routing-table=vpn gateway=furynet-wg scope=10\n'
+        '5 As comment=VPN-MANAGER-WG-PROBE-2 dst-address=8.8.8.8/32 routing-table=vpn gateway=furynet-wg scope=10'
+    )
+
+    class FakeRouter:
+        def __init__(self):
+            self.responses = iter(("1", initial, verified))
+
+        def exec(self, command):
+            return next(self.responses)
+
+    class FakeManager:
+        def __init__(self):
+            self.commands = []
+
+        def cmd(self, router, command):
+            self.commands.append(command)
+
+    fake_manager = FakeManager()
+    result = manager.App.ensure_vpn_failover_routes(
+        fake_manager,
+        FakeRouter(),
+        {"route_table": "vpn", "wg_interface": "furynet-wg", "wan_interface": "WAN"},
+    )
+
+    assert result == {"primary": True, "backup": False}
+    assert any('comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@vpn' in cmd for cmd in fake_manager.commands)
+    assert any('comment="VPN-MANAGER-WAN-FALLBACK-1"' in cmd and "target-scope=30" in cmd for cmd in fake_manager.commands)
+    assert any('comment="VPN-MANAGER-WAN-FALLBACK-2"' in cmd and "target-scope=30" in cmd for cmd in fake_manager.commands)
+    assert any('comment="VPN-MANAGER-DEFAULT-2"' in cmd and cmd.startswith('/ip route add') for cmd in fake_manager.commands)
+
 def test_whatsapp_preset_contains_service_domains_and_all_published_ipv4_entries():
     preset = manager.PRESETS["WhatsApp"]
     domains = [target for target in preset if manager.normalize_target(target)[1] == "Домен"]

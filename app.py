@@ -386,6 +386,21 @@ def main_default_uses_interface(rows, interface):
                for row in active_main_default_routes(rows))
 
 
+def format_interface_inventory(rows):
+    """Build a readable inventory without guessing which ports are WAN or LAN."""
+    lines = []
+    for row in rows:
+        fields = row.get("f", {})
+        name = fields.get("name", "").strip()
+        if not name:
+            continue
+        flags = row.get("flags", set())
+        state = "отключён" if "X" in flags else ("активен" if "R" in flags else "неактивен")
+        kind = fields.get("type", "interface")
+        lines.append(f"{name} — {kind}, {state}")
+    return lines
+
+
 def select_unique_interface(candidates, preferred=""):
     """Select an interface deterministically; never guess when discovery is ambiguous."""
     names = sorted({str(name).strip() for name in candidates if str(name).strip()}, key=str.casefold)
@@ -2337,6 +2352,13 @@ class App(QMainWindow):
         setup_form.addRow("Адрес роутера в LAN · CIDR",self.initial_setup_address)
         setup_form.addRow("DHCP pool · начало-конец",self.initial_setup_pool)
         base.layout().addLayout(setup_form)
+        self.initial_setup_interfaces_status=QLabel("Список интерфейсов ещё не загружен.")
+        self.initial_setup_interfaces_status.setObjectName("Muted")
+        self.initial_setup_interfaces_status.setWordWrap(True)
+        scan_interfaces_btn=QPushButton("Сканировать интерфейсы MikroTik")
+        scan_interfaces_btn.clicked.connect(self.scan_initial_setup_interfaces)
+        base.layout().addWidget(scan_interfaces_btn)
+        base.layout().addWidget(self.initial_setup_interfaces_status)
         ack_help=QLabel("Перед продолжением проверь список портов: WAN не должен входить в LAN. Добавление LAN-портов или изменение IP-адреса может прервать текущее подключение к роутеру.")
         ack_help.setObjectName("Muted"); ack_help.setWordWrap(True); base.layout().addWidget(ack_help)
         self.initial_setup_ack=QCheckBox("Подтверждаю: порты проверены, риск временной потери подключения понятен.")
@@ -2423,6 +2445,19 @@ class App(QMainWindow):
         warning.setObjectName("InfoNote"); warning.setWordWrap(True); wg.layout().addWidget(warning)
         row=QHBoxLayout(); save=QPushButton("Сохранить параметры сети"); save.setObjectName("PrimaryButton"); save.clicked.connect(self.save_settings); row.addWidget(save); p.layout().addLayout(row); p.layout().addStretch()
         l.addWidget(p); l.addWidget(wg); l.addWidget(wizard); l.addWidget(doh); l.addStretch(); return w
+
+    def scan_initial_setup_interfaces(self):
+        self.initial_setup_interfaces_status.setText("Чтение интерфейсов MikroTik…")
+        def job():
+            r=self.router_conn()
+            rows=parse_terse(r.exec("/interface print terse"))
+            inventory=format_interface_inventory(rows)
+            if not inventory:
+                message="RouterOS не вернул список интерфейсов. Проверь SSH-права и повтори сканирование."
+            else:
+                message="Найденные интерфейсы (WAN/LAN приложение не назначает автоматически):\n" + "\n".join(inventory) + "\n\nУкажи WAN-порт отдельно, а в LAN ports перечисли только внутренние порты. Не добавляй WAN в LAN bridge."
+            self.q.put(("INITIAL_INTERFACES",message))
+        self.run_job("Сканирование интерфейсов MikroTik…",job)
 
     def initial_setup_values(self):
         """Validate and normalize the first-time WAN/LAN wizard form."""
@@ -3638,6 +3673,8 @@ class App(QMainWindow):
                         v=str(result.get(key.upper(),""))
                         if v.isdigit(): self.card_values[key].setText(human_bytes(int(v)))
                     if not silent: self.diag_summary(result)
+                elif kind=="INITIAL_INTERFACES":
+                    self.initial_setup_interfaces_status.setText(str(payload))
                 elif kind=="LAN_DISCOVERY": self.on_lan_discovery(payload)
                 elif kind=="LAN_MAP": self.on_lan_map(payload)
                 elif kind=="VPN_SETUP_SCAN": self.on_vpn_setup_scan(payload)

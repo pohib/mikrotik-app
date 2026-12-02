@@ -378,6 +378,39 @@ def test_cloudflare_preset_does_not_route_shared_cloudflare_cdn_ranges():
     cloudflare = manager.PRESETS["Cloudflare"]
     assert not any("/" in target for target in cloudflare)
 
+def test_apply_targets_requires_explicit_selection_and_does_not_apply_catalog(qt_app, monkeypatch):
+    window = manager.App()
+    notices = []
+    monkeypatch.setattr(manager.QMessageBox, "information", lambda *args: notices.append(args))
+    try:
+        window.targets = [("whatsapp.com", "Домен"), ("cloudflare.com", "Домен")]
+        window.target_table.clear()
+        group = manager.QTreeWidgetItem(["Группа"])
+        group.setData(0, Qt.ItemDataRole.UserRole, ("group", "Тест"))
+        window.target_table.addTopLevelItem(group)
+        first = manager.QTreeWidgetItem(["whatsapp.com"])
+        first.setData(0, Qt.ItemDataRole.UserRole, "whatsapp.com")
+        first.setData(0, Qt.ItemDataRole.UserRole + 1, "Домен")
+        group.addChild(first)
+
+        # No checked/selected rows must not enqueue the full local target catalogue.
+        window.stage_apply_targets()
+        assert window.pending_actions == []
+        assert notices
+
+        # A checked row applies only that row, not every item in self.targets.
+        first.setCheckState(0, Qt.CheckState.Checked)
+        window.stage_apply_targets()
+        assert len(window.pending_actions) == 1
+        action = window.pending_actions[0]
+        assert action["kind"] == "apply_targets"
+        assert action["targets"] == [("whatsapp.com", "Домен")]
+        assert "1" in action["title"]
+    finally:
+        window._allow_close = True
+        window.close()
+
+
 def test_terminal_clear_button_clears_only_visible_output(qt_app):
     window = manager.App()
     try:

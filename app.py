@@ -348,6 +348,44 @@ def is_legacy_managed_vpn_default(rows, wg_interface):
     return bool(route and route.get("gateway") == wg_interface)
 
 
+def route_interface_name(fields):
+    """Extract the resolved egress interface from RouterOS gateway fields."""
+    for key in ("immediate-gw", "gateway"):
+        value = str(fields.get(key, "")).strip()
+        if not value:
+            continue
+        if "%" in value:
+            name = value.rsplit("%", 1)[-1]
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", name):
+                return name
+            continue
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", value):
+                return value
+    return ""
+
+
+def active_main_default_routes(rows):
+    """Return only active, enabled IPv4 default routes in the main table."""
+    return [
+        row for row in rows
+        if row.get("f", {}).get("dst-address") == "0.0.0.0/0"
+        and row.get("f", {}).get("routing-table", "main") == "main"
+        and "A" in row.get("flags", set())
+        and not ({"I", "X"} & row.get("flags", set()))
+    ]
+
+
+def main_default_uses_interface(rows, interface):
+    """Check the resolved egress interface, not incidental text in print output."""
+    if not interface:
+        return False
+    return any(route_interface_name(row.get("f", {})) == interface
+               for row in active_main_default_routes(rows))
+
+
 def select_unique_interface(candidates, preferred=""):
     """Select an interface deterministically; never guess when discovery is ambiguous."""
     names = sorted({str(name).strip() for name in candidates if str(name).strip()}, key=str.casefold)
@@ -2524,7 +2562,7 @@ class App(QMainWindow):
             r=self.router_conn(); d={}
             cmds=[
                 ("table",f'/routing table print detail where name={ros_q(f["route_table"])}'),
-                ("main_route",'/ip route print detail where dst-address=0.0.0.0/0 and routing-table=main'),
+                ("main_route",'/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main'),
                 ("routing_rules",'/routing rule print terse'),
                 ("routing_settings",'/routing settings print'),
                 ("route",f'/ip route print detail where dst-address=0.0.0.0/0 and routing-table={ros_q(f["route_table"])}'),
@@ -2542,7 +2580,7 @@ class App(QMainWindow):
                 try: d["ping"]=r.exec(f'/tool ping address=1.1.1.1 interface={ros_q(f["wg_interface"])} count=3',timeout=12)
                 except Exception as exc: d["ping"]="Ping через WG не прошёл: "+str(exc)
                 d["peer"]=r.exec(f'/interface wireguard peers print detail where interface={ros_q(f["wg_interface"])}')
-            table=bool(d["table"].strip()); wan=bool(d["wan"].strip()); main_route=bool(d["main_route"].strip()) and "inactive" not in d["main_route"].lower() and f["wan_interface"].lower() in d["main_route"].lower()
+            table=bool(d["table"].strip()); wan=bool(d["wan"].strip()); main_route=main_default_uses_interface(parse_terse(d["main_route"]),f["wan_interface"])
             route_count=r.exec(f'/ip route print count-only where dst-address=0.0.0.0/0 and routing-table={ros_q(f["route_table"])}').strip()
             route_entries=parse_terse(d["route"])
             route_comments={x["f"].get("comment") for x in route_entries}
@@ -4364,7 +4402,7 @@ class App(QMainWindow):
             "Wizard WAN DNS TCP drop": f'/ip firewall filter print terse where comment={ros_q("VPN-MANAGER-WAN-DNS-DROP-TCP")}',
             "Wizard NAT rule": f'/ip firewall nat print terse where comment={ros_q(NAT_COMMENT)}',
             "Wizard WAN NAT rule": f'/ip firewall nat print terse where chain=srcnat and action=masquerade and src-address={ros_q(f["lan_subnet"])} and out-interface={ros_q(f["wan_interface"])}',
-            "Wizard main route": '/ip route print detail where dst-address=0.0.0.0/0 and routing-table=main',
+            "Wizard main route": '/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main',
             "Wizard routing rules": '/routing rule print terse',
             "Wizard managed route": f'/ip route print detail where comment={ros_q("VPN-MANAGER-DEFAULT")}',
             "Wizard fallback routes": '/ip route print terse where comment~"VPN-MANAGER-WAN-FALLBACK-"',
@@ -4587,7 +4625,7 @@ class App(QMainWindow):
         # Отдельно подтверждаем основной WAN route и selective VPN policy route.
         if not failed("Wizard routing table") and not nonempty("Wizard routing table"):
             add("bad","Мастер настройки · routing table",f"Таблица {f['route_table']} отсутствует",raw["Wizard routing table"],"Повтори проверку и подготовь создание инфраструктуры в первом разделе мастера.")
-        if not failed("Wizard main route") and (not nonempty("Wizard main route") or "inactive" in raw["Wizard main route"].lower() or f"gateway={f['wg_interface']}" in raw["Wizard main route"] or f["wan_interface"].lower() not in raw["Wizard main route"].lower()):
+        if not failed("Wizard main route") and not main_default_uses_interface(parse_terse(raw["Wizard main route"]),f["wan_interface"]):
             add("bad","Мастер настройки · прямой WAN", "Основной default route через WAN отсутствует или неактивен",raw["Wizard main route"],"Восстанови обычный WAN-маршрут в таблице main. Не создавай default route в main через WireGuard.")
         if not failed("Wizard WAN NAT rule"):
             wan_nat_entries=parse_terse(raw["Wizard WAN NAT rule"])
@@ -6043,9 +6081,9 @@ class App(QMainWindow):
                         static_status=parse_terse(r.exec('/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main'))
                         if not any("A" in x["flags"] and x["f"].get("comment")=="VPN-MANAGER-WAN-DEFAULT" for x in static_status):
                             raise RuntimeError("Static WAN default route is not active. Check provider IP, subnet mask and gateway.")
-                    main=r.exec('/ip route print detail where dst-address=0.0.0.0/0 and routing-table=main')
+                    main=r.exec('/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main')
                     main_rows=parse_terse(main)
-                    main_via_wan=any("I" not in x["flags"] and (x["f"].get("gateway")==wan_if or x["f"].get("immediate-gw","").endswith("%"+wan_if) or x["f"].get("immediate-gw")==wan_if) for x in main_rows)
+                    main_via_wan=main_default_uses_interface(main_rows,wan_if)
                     if not main_via_wan:
                         raise RuntimeError("WAN is connected but an active main default route through the configured WAN was not confirmed. VPN routing has not been enabled.")
                     self.q.put(("LOG","Первичная настройка WAN/LAN завершена. DNS resolver пока не включался: он будет разрешён для LAN на следующем шаге вместе с блокировкой DNS-запросов с WAN. Проверен прямой main default route; VPN-маршрутизация не включалась."))
@@ -6059,8 +6097,8 @@ class App(QMainWindow):
                     assigned=r.exec(f'/ip address print count-only where interface={ros_q(f["lan_interface"])} and address~{ros_q(str(lan_dns))}').strip()
                     if assigned=="0": raise RuntimeError("LAN DNS IP не назначен LAN-интерфейсу. Автоматическая настройка DNS остановлена.")
                     # Полный preflight до любых изменений: обычный интернет обязан оставаться через WAN/main.
-                    main_routes_pre=r.exec('/ip route print detail where dst-address=0.0.0.0/0 and routing-table=main')
-                    if not main_routes_pre.strip() or "inactive" in main_routes_pre.lower() or f'gateway={wg}' in main_routes_pre or f["wan_interface"].lower() not in main_routes_pre.lower():
+                    main_routes_pre=parse_terse(r.exec('/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main'))
+                    if not main_default_uses_interface(main_routes_pre,f["wan_interface"]):
                         raise RuntimeError("Основной default route в main отсутствует, неактивен или указывает на WireGuard. Сначала восстанови прямой WAN-маршрут; мастер не будет переводить весь интернет в VPN.")
                     routing_rules_pre=parse_terse(r.exec("/routing rule print terse"))
                     if any(x["f"].get("table")==table for x in routing_rules_pre):

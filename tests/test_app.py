@@ -56,12 +56,12 @@ def test_routing_interface_discovery_uses_selected_interface_or_unique_candidate
 
 def test_routing_interface_discovery_ignores_inactive_and_disabled_interfaces():
     routes = manager.parse_terse(
-        '0 As dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether5\\n'
-        '1 Is dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether6\\n'
+        '0 As dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether5\n'
+        '1 Is dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether6\n'
         '2 Xs dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether7'
     )
     wireguard = manager.parse_terse(
-        '0 R name=wg-office mtu=1420\\n'
+        '0 R name=wg-office mtu=1420\n'
         '1 X name=wg-disabled mtu=1420'
     )
 
@@ -74,7 +74,7 @@ def test_routing_interface_discovery_ignores_inactive_and_disabled_interfaces():
 
 def test_routing_interface_discovery_does_not_guess_when_only_wan_routes_are_inactive():
     routes = manager.parse_terse(
-        '0 Is dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether6\\n'
+        '0 Is dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether6\n'
         '1 Xs dst-address=0.0.0.0/0 immediate-gw=192.0.2.1%ether7'
     )
     discovered = manager.discover_routing_interfaces(

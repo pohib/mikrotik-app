@@ -6146,8 +6146,14 @@ class App(QMainWindow):
             checks=["Таблица VPN существует","Default route активен через WireGuard","Mangle направляет выбранные цели в VPN-таблицу","NAT masquerade работает через WireGuard","Проверить ping и доступ с LAN-клиента"]
         elif k=="apply_targets":
             commands += ["/ip dns print", "/ip dhcp-server network print detail", f'/ip route print detail where routing-table={ros_q(f["route_table"])}', "/ip firewall filter print detail", "/ip firewall mangle print detail", "/ip firewall nat print detail", "# Условно добавляются, если управляемые правила отсутствуют", mangle_cmd(f), nat_cmd(f)]
-            commands += [target_cmd(f,t,kind) for t,kind in a.get("targets",[])] + ["/ip dns cache flush"]
-            description=f"Проверить prerequisites и добавить {len(a.get('targets',[]))} VPN-целей. Недостающие управляемые Mangle/NAT создаются; сторонние правила не перезаписываются."
+            for target, target_kind in a.get("targets",[]):
+                if target_kind=="Домен":
+                    commands.append(f'/ip dns static print count-only where name={ros_q(target)}  # если запись уже есть, пропустить')
+                else:
+                    commands.append(f'/ip firewall address-list print count-only where list={ros_q(f["address_list"])} and address={ros_q(target)}  # если запись уже есть, пропустить')
+                commands.append(target_cmd(f,target,target_kind)+"  # выполняется только если проверка вернула 0")
+            commands.append("/ip dns cache flush")
+            description=f"Проверить prerequisites и применить {len(a.get('targets',[]))} VPN-целей. Перед добавлением каждой цели проверяется её наличие: существующие домены и IP/CIDR пропускаются. Недостающие управляемые Mangle/NAT создаются; сторонние правила не перезаписываются."
             checks=["allow-remote-requests включён",f"DHCP выдаёт LAN DNS {f['lan_dns']}",f"В таблице {f['route_table']} активен default route через {f['wg_interface']}","Нет FastTrack и конфликтующих сторонних mark-routing правил","Проверить DNS FWD/address-list; для доменов дождаться DNS-запроса клиента"]
         elif k=="remove_selected":
             for t,kind in a.get("targets",[]):

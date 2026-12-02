@@ -6080,21 +6080,28 @@ class App(QMainWindow):
             self.cmd(r,nat_cmd(f))
 
     def apply_target(self,r,t,k):
+        """Add a routing target only when it is not already present on the router."""
         alist=self.settings["address_list"]
         if k=="Домен":
-            comment=f"VPN-MANAGER:{t}"
-            count=r.exec(f'/ip dns static print count-only where comment={ros_q(comment)}').strip()
-            if count=="1": return
-            if count not in ("0",""): raise RuntimeError(f"Для домена {t} найдено несколько управляемых FWD-записей ({count}); дубликаты не изменены.")
-            old=r.exec(f'/ip dns static print detail where name={ros_q(t)}')
-            if old: raise RuntimeError(f"Уже существует DNS static запись для {t}; не перезаписываю её автоматически:\n{old}")
-            self.cmd(r,target_cmd(self.settings,t,k))
+            # Check by DNS name, not only by our comment: manually-created and
+            # previously-managed records must not be duplicated.
+            count=r.exec(f'/ip dns static print count-only where name={ros_q(t)}').strip()
+            if count not in ("0",""):
+                if not count.isdigit():
+                    raise RuntimeError(f"Не удалось проверить существование DNS-записи {t}: {count}")
+                return "already_present"
         else:
-            comment=f"VPN-MANAGER-CIDR:{t}"
-            count=r.exec(f'/ip firewall address-list print count-only where comment={ros_q(comment)}').strip()
-            if count=="1": return
-            if count not in ("0",""): raise RuntimeError(f"Для IP {t} найдено несколько управляемых address-list записей ({count}); дубликаты не изменены.")
-            self.cmd(r,target_cmd(self.settings,t,k))
+            # Scope the check to the address-list used by this routing policy.
+            # An identical entry in another list does not route traffic to VPN.
+            count=r.exec(
+                f'/ip firewall address-list print count-only where list={ros_q(alist)} and address={ros_q(t)}'
+            ).strip()
+            if count not in ("0",""):
+                if not count.isdigit():
+                    raise RuntimeError(f"Не удалось проверить существование IP/CIDR {t}: {count}")
+                return "already_present"
+        self.cmd(r,target_cmd(self.settings,t,k))
+        return "added"
 
     def pending_action_details(self,a):
         """Пояснение, команды RouterOS и проверки для одной операции."""
@@ -6643,14 +6650,23 @@ class App(QMainWindow):
                 elif k=="apply_targets":
                     self.create_router_backup(r,"vpn-manager-before-targets")
                     self.prepare_router(r)
+                    added=skipped=0
                     for t,kind in a["targets"]:
-                        self.apply_target(r,t,kind)
-                        if kind=="Домен":
-                            count=r.exec(f'/ip dns static print count-only where comment={ros_q("VPN-MANAGER:"+t)}').strip()
-                            if count!="1": raise RuntimeError(f"Проверка домена {t}: ожидалась одна DNS FWD-запись, найдено {count or '0'}.")
+                        outcome=self.apply_target(r,t,kind)
+                        if outcome=="already_present":
+                            skipped+=1
+                            self.q.put(("LOG",f"Цель {t} ({kind}) уже существует на MikroTik — добавление пропущено."))
                         else:
-                            count=r.exec(f'/ip firewall address-list print count-only where list={ros_q(self.settings["address_list"])} and address={ros_q(t)} and comment={ros_q("VPN-MANAGER-CIDR:"+t)}').strip()
-                            if count!="1": raise RuntimeError(f"Проверка IP {t}: запись address-list не подтвердилась.")
+                            added+=1
+                        if kind=="Домен":
+                            count=r.exec(f'/ip dns static print count-only where name={ros_q(t)}').strip()
+                            if not count.isdigit() or int(count)<1:
+                                raise RuntimeError(f"Проверка домена {t}: DNS static запись не найдена после применения.")
+                        else:
+                            count=r.exec(f'/ip firewall address-list print count-only where list={ros_q(self.settings["address_list"])} and address={ros_q(t)}').strip()
+                            if not count.isdigit() or int(count)<1:
+                                raise RuntimeError(f"Проверка IP/CIDR {t}: запись в целевом address-list не найдена после применения.")
+                    self.q.put(("LOG",f"VPN targets: добавлено {added}, уже существовало и пропущено {skipped}."))
                     self.cmd(r,"/ip dns cache flush")
                     self.fetch_targets(r); self.fetch_mangle_status(r)
                     self.q.put(("LOG","VPN targets post-check: DNS FWD и IP address-list подтверждены на MikroTik."))

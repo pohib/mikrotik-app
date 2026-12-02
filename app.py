@@ -5953,7 +5953,7 @@ class App(QMainWindow):
                 'Выбери существующий интерфейс; сторонние маршруты не изменены.'
             )
         legacy=bool(legacy_candidate and legacy_candidate.get("gateway")==wg)
-        if legacy and by_comment["VPN-MANAGER-DEFAULT"]:
+        if legacy and by_comment["VPN-MANAGER-DEFAULT"] and by_comment["VPN-MANAGER-DEFAULT"][0] is not legacy_candidate:
             raise RuntimeError("Найдены одновременно старый и новый основные VPN-маршруты. Устрани дубликат вручную; сторонние маршруты не изменены.")
         managed_route_entries=[x for name in required for x in by_comment[name]]
         if has_unrecognized_vpn_default_routes(defaults,managed_route_entries,legacy):
@@ -5971,8 +5971,9 @@ class App(QMainWindow):
         if legacy:
             # Convert the old direct WG default in place. Do not delete it or create a
             # second default; this preserves the working path throughout migration.
+            legacy_route_comment=legacy_candidate.get("comment","FuryNet default route")
             self.cmd(r,
-                f'/ip route set [find where comment={ros_q("FuryNet default route")}] '
+                f'/ip route set [find where comment={ros_q(legacy_route_comment)}] '
                 f'comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@{table} '
                 'check-gateway=ping distance=1 target-scope=11'
             )

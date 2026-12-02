@@ -348,23 +348,33 @@ def is_legacy_managed_vpn_default(rows, wg_interface):
     return bool(route and route.get("gateway") == wg_interface)
 
 
-def route_interface_name(fields):
-    """Extract the resolved egress interface from RouterOS gateway fields."""
+def route_interface_names(fields):
+    """Extract all resolved egress interfaces, including ECMP next hops."""
+    names = set()
     for key in ("immediate-gw", "gateway"):
-        value = str(fields.get(key, "")).strip()
-        if not value:
+        raw = str(fields.get(key, "")).strip()
+        if not raw:
             continue
-        if "%" in value:
-            name = value.rsplit("%", 1)[-1]
-            if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", name):
-                return name
-            continue
-        try:
-            ipaddress.ip_address(value)
-        except ValueError:
-            if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", value):
-                return value
-    return ""
+        for value in (part.strip() for part in raw.split(",")):
+            if not value:
+                continue
+            if "%" in value:
+                name = value.rsplit("%", 1)[-1]
+                if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", name):
+                    names.add(name)
+                continue
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", value):
+                    names.add(value)
+    return names
+
+
+def route_interface_name(fields):
+    """Return one interface only when RouterOS resolves to a unique egress."""
+    names = route_interface_names(fields)
+    return next(iter(names)) if len(names) == 1 else ""
 
 
 def active_main_default_routes(rows):
@@ -382,7 +392,7 @@ def main_default_uses_interface(rows, interface):
     """Check the resolved egress interface, not incidental text in print output."""
     if not interface:
         return False
-    return any(route_interface_name(row.get("f", {})) == interface
+    return any(interface in route_interface_names(row.get("f", {}))
                for row in active_main_default_routes(rows))
 
 
@@ -421,14 +431,7 @@ def discover_routing_interfaces(route_rows, wireguard_rows, preferred_wan="", pr
         if "A" not in flags or "I" in flags or "X" in flags:
             continue
         gateway = fields.get("immediate-gw", "")
-        if "%" in gateway:
-            candidate = gateway.rsplit("%", 1)[-1]
-        elif gateway and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", gateway):
-            candidate = gateway
-        else:
-            continue
-        if re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", candidate):
-            wan_candidates.append(candidate)
+        wan_candidates.extend(route_interface_names(fields))
     # A configured WireGuard interface is a valid candidate even when its peer
     # is offline; disabled interfaces (X) are not.
     wg_candidates = [

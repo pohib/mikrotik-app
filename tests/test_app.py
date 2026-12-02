@@ -35,6 +35,20 @@ def test_parse_terse_preserves_flags_and_fields():
     assert parsed[0]["f"]["mtu"] == "1500"
 
 
+def test_interface_inventory_lists_real_names_without_assigning_roles():
+    rows = manager.parse_terse(
+        '0 R name=ether1 type=ether mtu=1500\n'
+        '1 R name=ether2 type=ether mtu=1500\n'
+        '2 X name=wg-disabled type=wireguard mtu=1420'
+    )
+    inventory = manager.format_interface_inventory(rows)
+    assert inventory == [
+        "ether1 — ether, активен",
+        "ether2 — ether, активен",
+        "wg-disabled — wireguard, отключён",
+    ]
+
+
 def test_main_default_route_validation_uses_active_resolved_interface():
     rows = manager.parse_terse(
         '0 As dst-address=0.0.0.0/0 routing-table=main gateway=192.168.1.1 '

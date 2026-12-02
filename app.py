@@ -3104,8 +3104,9 @@ class App(QMainWindow):
         bar.addWidget(terminal_tag,0,Qt.AlignmentFlag.AlignRight|Qt.AlignmentFlag.AlignVCenter)
         copy_btn=QPushButton("Копировать вывод"); copy_btn.setObjectName("QuietButton")
         copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(self.terminal_output.toPlainText()))
-        clear_btn=QPushButton("Очистить вывод"); clear_btn.setObjectName("QuietButton")
-        clear_btn.clicked.connect(lambda: self.terminal_output.clear())
+        clear_btn=QPushButton("Очистить терминал"); clear_btn.setObjectName("ClearTerminalButton")
+        clear_btn.setToolTip("Очистить только отображаемый вывод. История команд и журнал операций сохраняются.")
+        clear_btn.clicked.connect(self.clear_terminal_output)
         bar.addWidget(copy_btn); bar.addWidget(clear_btn); pl.addLayout(bar)
 
         self.terminal_output=QPlainTextEdit()
@@ -3206,6 +3207,11 @@ class App(QMainWindow):
         self.populate_ros_guides()
         self.refresh_terminal_quick_access()
         return w
+
+    def clear_terminal_output(self):
+        """Clear only visible SSH terminal output; preserve command history and operation logs."""
+        if hasattr(self, "terminal_output"):
+            self.terminal_output.clear()
 
     def terminal_completion_candidates(self):
         base=["/system resource print","/system identity print","/interface print detail","/ip address print detail",

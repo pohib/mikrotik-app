@@ -436,11 +436,15 @@ def parse_terse(text):
         line = line.strip()
         if not line or not line[0].isdigit():
             continue
-        first = line.find("=")
+        # The comment marker may precede the first key/value pair. Keep it
+        # out of the flag token so words in comments cannot masquerade as
+        # RouterOS flags (for example, an "X" in "proxy").
+        flag_prefix = line.split(";;;", 1)[0]
+        first = flag_prefix.find("=")
         if first < 0:
             continue
-        head = line[:first].split()
-        flags = set("".join(head[1:-1])) if len(head) > 2 else set()
+        head = flag_prefix[:first].split()
+        flags = set(head[1]) if len(head) > 1 else set()
         fields = {k: v.strip('"') for k, v in re.findall(r'([\w.-]+)=("(?:[^"\\]|\\.)*"|\S*)', line)}
         # RouterOS terse output may leave comments with spaces unquoted:
         # comment=FuryNet default route dst-address=...

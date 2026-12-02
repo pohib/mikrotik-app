@@ -188,6 +188,18 @@ def test_legacy_furynet_default_route_with_routeros_semicolon_comment_is_managed
     assert manager.is_legacy_managed_vpn_default(rows, "furynet-wg")
 
 
+def test_legacy_furynet_default_route_is_not_classified_as_foreign_during_migration():
+    rows = manager.parse_terse(
+        '1 As comment=FuryNet default route dst-address=0.0.0.0/0 '
+        'routing-table=vpn gateway=furynet-wg immediate-gw=furynet-wg distance=1'
+    )
+    defaults = [row for row in rows if row["f"].get("dst-address") == "0.0.0.0/0"]
+    legacy = manager.is_legacy_managed_vpn_default(rows, "furynet-wg")
+    assert legacy
+    assert manager.has_unrecognized_vpn_default_routes(defaults, [], legacy) is False
+    assert manager.has_unrecognized_vpn_default_routes(defaults, [], False) is True
+
+
 def test_legacy_furynet_default_route_is_recognized_as_managed():
     # RouterOS may emit multiword comments without quotes in terse output.
     rows = manager.parse_terse(

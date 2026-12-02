@@ -64,6 +64,21 @@ def test_main_default_route_validation_uses_active_resolved_interface():
     assert not manager.main_default_uses_interface(rows, "WAN")
 
 
+def test_main_default_route_rejects_ambiguous_ecmp_uplinks():
+    rows = manager.parse_terse(
+        '0 As dst-address=0.0.0.0/0 routing-table=main '
+        'gateway=192.0.2.1,192.0.2.2 '
+        'immediate-gw=192.0.2.1%ether1,192.0.2.2%ether2'
+    )
+    assert manager.route_interface_names(rows[0]["f"]) == {"ether1", "ether2"}
+    assert not manager.main_default_uses_interface(rows, "ether1")
+    assert not manager.main_default_uses_interface(rows, "ether2")
+    discovered = manager.discover_routing_interfaces(
+        rows, manager.parse_terse('0 R name=wg-office type=wireguard')
+    )
+    assert discovered["wan_interface"] == ""
+
+
 def test_main_default_route_supports_pppoe_and_bare_interface_gateways():
     pppoe = manager.parse_terse(
         '0 As dst-address=0.0.0.0/0 routing-table=main '

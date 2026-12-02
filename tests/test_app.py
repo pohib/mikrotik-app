@@ -318,3 +318,23 @@ def test_cloudflare_dns_resolver_ips_are_valid_vpn_targets(address):
 def test_cloudflare_preset_does_not_route_shared_cloudflare_cdn_ranges():
     cloudflare = manager.PRESETS["Cloudflare"]
     assert not any("/" in target for target in cloudflare)
+
+def test_terminal_clear_button_clears_only_visible_output(qt_app):
+    window = manager.App()
+    try:
+        window.append_terminal_text("previous command output", "#4ade80")
+        window.terminal_history = ["/system resource print"]
+        window.log_lines.append("persistent operation log entry")
+
+        clear_button = window.findChild(QPushButton, "ClearTerminalButton")
+        assert clear_button is not None
+        assert clear_button.text() == "Очистить терминал"
+        clear_button.click()
+
+        assert window.terminal_output.toPlainText() == ""
+        assert window.terminal_history == ["/system resource print"]
+        assert "persistent operation log entry" in window.log_lines
+    finally:
+        window._allow_close = True
+        window.close()
+

@@ -439,11 +439,11 @@ def parse_terse(text):
         # The comment marker may precede the first key/value pair. Keep it
         # out of the flag token so words in comments cannot masquerade as
         # RouterOS flags (for example, an "X" in "proxy").
-        flag_prefix = line.split(";;;", 1)[0]
-        first = flag_prefix.find("=")
+        first = line.find("=")
         if first < 0:
             continue
-        head = flag_prefix[:first].split()
+        flag_prefix = line[:first].split(";;;", 1)[0]
+        head = flag_prefix.split()
         flags = set(head[1]) if len(head) > 1 else set()
         fields = {k: v.strip('"') for k, v in re.findall(r'([\w.-]+)=("(?:[^"\\]|\\.)*"|\S*)', line)}
         # RouterOS terse output may leave comments with spaces unquoted:

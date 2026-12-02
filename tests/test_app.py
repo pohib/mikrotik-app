@@ -86,6 +86,18 @@ def test_routing_interface_discovery_does_not_guess_when_only_wan_routes_are_ina
     assert discovered["wg_candidates"] == []
 
 
+def test_legacy_furynet_default_route_with_routeros_semicolon_comment_is_managed():
+    # RouterOS can render the comment as ";;; text" instead of comment=...
+    rows = manager.parse_terse(
+        '1 As ;;; FuryNet default route dst-address=0.0.0.0/0 '
+        'routing-table=vpn gateway=furynet-wg immediate-gw=furynet-wg distance=1'
+    )
+    assert len(rows) == 1
+    assert rows[0]["f"]["comment"] == "FuryNet default route"
+    assert rows[0]["f"]["dst-address"] == "0.0.0.0/0"
+    assert manager.is_legacy_managed_vpn_default(rows, "furynet-wg")
+
+
 def test_legacy_furynet_default_route_is_recognized_as_managed():
     # RouterOS may emit multiword comments without quotes in terse output.
     rows = manager.parse_terse(

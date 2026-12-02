@@ -1024,8 +1024,8 @@ def vpn_failover_route_cmds(f):
     return [
         f'/ip route add dst-address=1.1.1.1/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10 comment="VPN-MANAGER-WG-PROBE-1"',
         f'/ip route add dst-address=8.8.8.8/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10 comment="VPN-MANAGER-WG-PROBE-2"',
-        f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1 routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT"',
-        f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8 routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT-2"',
+        f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT"',
+        f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT-2"',
         f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30 comment="VPN-MANAGER-WAN-FALLBACK-1"',
         f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30 comment="VPN-MANAGER-WAN-FALLBACK-2"',
     ]
@@ -6021,8 +6021,8 @@ class App(QMainWindow):
             fields={
                 "VPN-MANAGER-WG-PROBE-1":f'dst-address=1.1.1.1/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10',
                 "VPN-MANAGER-WG-PROBE-2":f'dst-address=8.8.8.8/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10',
-                "VPN-MANAGER-DEFAULT":f'dst-address=0.0.0.0/0 gateway=1.1.1.1 routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
-                "VPN-MANAGER-DEFAULT-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8 routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
+                "VPN-MANAGER-DEFAULT":f'dst-address=0.0.0.0/0 gateway=1.1.1.1@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
+                "VPN-MANAGER-DEFAULT-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
                 "VPN-MANAGER-WAN-FALLBACK-1":f'dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30',
                 "VPN-MANAGER-WAN-FALLBACK-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30',
             }[name]
@@ -6035,8 +6035,8 @@ class App(QMainWindow):
         expected_routes={
             "VPN-MANAGER-WG-PROBE-1":{"dst-address":"1.1.1.1/32","gateway":wg,"scope":"10"},
             "VPN-MANAGER-WG-PROBE-2":{"dst-address":"8.8.8.8/32","gateway":wg,"scope":"10"},
-            "VPN-MANAGER-DEFAULT":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"1","target-scope":"11","check-gateway":"ping"},
-            "VPN-MANAGER-DEFAULT-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"1","target-scope":"11","check-gateway":"ping"},
+            "VPN-MANAGER-DEFAULT":{"dst-address":"0.0.0.0/0","gateway":f"1.1.1.1@{table}","distance":"1","target-scope":"11","check-gateway":"ping"},
+            "VPN-MANAGER-DEFAULT-2":{"dst-address":"0.0.0.0/0","gateway":f"8.8.8.8@{table}","distance":"1","target-scope":"11","check-gateway":"ping"},
             "VPN-MANAGER-WAN-FALLBACK-1":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"2","target-scope":"30","check-gateway":"ping"},
             "VPN-MANAGER-WAN-FALLBACK-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"2","target-scope":"30","check-gateway":"ping"},
         }

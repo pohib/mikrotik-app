@@ -35,6 +35,25 @@ def test_parse_terse_preserves_flags_and_fields():
     assert parsed[0]["f"]["mtu"] == "1500"
 
 
+def test_routing_interface_discovery_uses_selected_interface_or_unique_candidate():
+    routes = manager.parse_terse(
+        '0 As dst-address=0.0.0.0/0 routing-table=main gateway=192.0.2.1 '
+        'immediate-gw=192.0.2.1%ether5'
+    )
+    wireguard = manager.parse_terse('0 R name=wg-office mtu=1420')
+    discovered = manager.discover_routing_interfaces(routes, wireguard)
+    assert discovered["wan_interface"] == "ether5"
+    assert discovered["wg_interface"] == "wg-office"
+
+    multiple_wg = manager.parse_terse(
+        '0 R name=wg-office mtu=1420\\n1 R name=wg-backup mtu=1420'
+    )
+    selected = manager.discover_routing_interfaces(routes, multiple_wg, "ether5", "wg-backup")
+    assert selected["wg_interface"] == "wg-backup"
+    ambiguous = manager.discover_routing_interfaces(routes, multiple_wg)
+    assert ambiguous["wg_interface"] == ""
+
+
 def test_legacy_furynet_default_route_is_recognized_as_managed():
     # RouterOS may emit multiword comments without quotes in terse output.
     rows = manager.parse_terse(

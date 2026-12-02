@@ -260,7 +260,7 @@ def test_whatsapp_preset_contains_service_domains_and_all_published_ipv4_entries
     domains = [target for target in preset if manager.normalize_target(target)[1] == "Домен"]
     addresses = [target for target in preset if manager.normalize_target(target)[1] != "Домен"]
 
-    assert len(domains) == 87
+    assert len(domains) == 90
     assert len(addresses) == 229
     assert {
         "whatsapp.com", "whatsapp.net", "whatsapp.biz", "wa.me", "wl.co",

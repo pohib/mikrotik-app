@@ -143,6 +143,9 @@ def test_legacy_furynet_default_route_with_routeros_semicolon_comment_is_managed
     assert len(rows) == 1
     assert rows[0]["f"]["comment"] == "FuryNet default route"
     assert rows[0]["f"]["dst-address"] == "0.0.0.0/0"
+    assert rows[0]["flags"] == {"A", "s"}
+    assert "I" not in rows[0]["flags"]
+    assert "X" not in rows[0]["flags"]
     assert manager.is_legacy_managed_vpn_default(rows, "furynet-wg")
 
 

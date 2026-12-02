@@ -5747,9 +5747,12 @@ class App(QMainWindow):
         self.log(f"Подготовлено: {title}. На роутер пока ничего не отправлено.")
 
     def stage_apply_targets(self):
-        if not self.targets:
-            QMessageBox.information(self,"Список пуст","Добавь цели для маршрутизации."); return
-        self.queue_change("apply_targets",f"Применить цели ({len(self.targets)})",targets=list(self.targets))
+        # Apply only the rows explicitly checked or selected in the routing tree.
+        # self.targets is the complete local catalogue, not the current selection.
+        selected = self.selected_targets()
+        if not selected:
+            QMessageBox.information(self,"Ничего не выбрано","Отметь галочкой или выдели в структуре маршрутизации одну или несколько целей."); return
+        self.queue_change("apply_targets",f"Применить выбранные цели ({len(selected)})",targets=list(selected))
 
     def stage_remove_selected(self):
         selected=self.selected_targets()

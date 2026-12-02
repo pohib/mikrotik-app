@@ -46,7 +46,7 @@ def test_routing_interface_discovery_uses_selected_interface_or_unique_candidate
     assert discovered["wg_interface"] == "wg-office"
 
     multiple_wg = manager.parse_terse(
-        '0 R name=wg-office mtu=1420\\n1 R name=wg-backup mtu=1420'
+        '0 R name=wg-office mtu=1420\n1 R name=wg-backup mtu=1420'
     )
     selected = manager.discover_routing_interfaces(routes, multiple_wg, "ether5", "wg-backup")
     assert selected["wg_interface"] == "wg-backup"

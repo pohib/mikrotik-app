@@ -45,6 +45,18 @@ def test_legacy_furynet_default_route_is_recognized_as_managed():
     assert manager.is_legacy_managed_vpn_default(rows, "furynet-wg")
 
 
+def test_legacy_route_detection_reports_interface_mismatch_without_claiming_foreign_route():
+    rows = manager.parse_terse(
+        '0 As comment=FuryNet default route dst-address=0.0.0.0/0 '
+        'routing-table=vpn gateway=furynet-wg distance=1'
+    )
+
+    candidate = manager.find_legacy_managed_vpn_default(rows)
+    assert candidate is not None
+    assert candidate["gateway"] == "furynet-wg"
+    assert not manager.is_legacy_managed_vpn_default(rows, "another-wg")
+
+
 def test_foreign_or_ambiguous_vpn_default_routes_are_not_recognized_as_legacy():
     foreign = manager.parse_terse(
         '0 As comment="manual route" dst-address=0.0.0.0/0 '

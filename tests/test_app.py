@@ -245,6 +245,27 @@ def test_foreign_default_is_detected_even_when_manager_routes_are_present():
     assert manager.has_unrecognized_vpn_default_routes(defaults, managed, False)
 
 
+def test_primary_vpn_routes_bind_probe_gateways_to_wireguard_interface():
+    commands = manager.vpn_failover_route_cmds({
+        "route_table": "vpn",
+        "wg_interface": "furynet-wg",
+    })
+    assert "gateway=1.1.1.1%furynet-wg" in commands[2]
+    assert "gateway=8.8.8.8%furynet-wg" in commands[3]
+    assert "@vpn" not in commands[2] + commands[3]
+
+
+def test_routeros_invalid_vrf_error_is_not_treated_as_success():
+    error = manager.routeros_command_error(
+        "invalid or unexpected vrf or routing table value (/ip/route/set (gateway); line 1)"
+    )
+    assert "invalid or unexpected" in error.lower()
+
+
+def test_routeros_error_detector_ignores_normal_output():
+    assert manager.routeros_command_error("Configuration backup saved") == ""
+
+
 def test_wan_fallback_routes_use_main_table_scope_for_recursive_gateway_resolution():
     commands = manager.vpn_failover_route_cmds({
         "route_table": "vpn",
@@ -265,8 +286,8 @@ def test_failover_reconciles_partial_legacy_routes_and_repairs_wan_scope():
         '4 As comment=VPN-MANAGER-WG-PROBE-2 dst-address=8.8.8.8/32 routing-table=vpn gateway=furynet-wg scope=10'
     )
     verified = (
-        '0 As comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 immediate-gw=furynet-wg check-gateway=ping distance=1 target-scope=11\n'
-        '1 As comment=VPN-MANAGER-DEFAULT-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8 immediate-gw=furynet-wg check-gateway=ping distance=1 target-scope=11\n'
+        '0 As comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1%furynet-wg immediate-gw=1.1.1.1%furynet-wg check-gateway=ping distance=1 target-scope=11\n'
+        '1 As comment=VPN-MANAGER-DEFAULT-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8%furynet-wg immediate-gw=8.8.8.8%furynet-wg check-gateway=ping distance=1 target-scope=11\n'
         '2 s comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1@main immediate-gw=192.168.1.1%WAN check-gateway=ping distance=2 target-scope=30\n'
         '3 s comment=VPN-MANAGER-WAN-FALLBACK-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8@main immediate-gw=192.168.1.1%WAN check-gateway=ping distance=2 target-scope=30\n'
         '4 As comment=VPN-MANAGER-WG-PROBE-1 dst-address=1.1.1.1/32 routing-table=vpn gateway=furynet-wg scope=10\n'
@@ -295,7 +316,7 @@ def test_failover_reconciles_partial_legacy_routes_and_repairs_wan_scope():
     )
 
     assert result == {"primary": True, "backup": False}
-    assert any('comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@vpn' in cmd for cmd in fake_manager.commands)
+    assert any('comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1%furynet-wg' in cmd for cmd in fake_manager.commands)
     assert any('comment="VPN-MANAGER-WAN-FALLBACK-1"' in cmd and "target-scope=30" in cmd for cmd in fake_manager.commands)
     assert any('comment="VPN-MANAGER-WAN-FALLBACK-2"' in cmd and "target-scope=30" in cmd for cmd in fake_manager.commands)
     assert any('comment="VPN-MANAGER-DEFAULT-2"' in cmd and cmd.startswith('/ip route add') for cmd in fake_manager.commands)

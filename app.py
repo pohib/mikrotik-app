@@ -353,6 +353,11 @@ def parse_terse(text):
         head = line[:first].split()
         flags = set("".join(head[1:-1])) if len(head) > 2 else set()
         fields = {k: v.strip('"') for k, v in re.findall(r'([\w.-]+)=("(?:[^"\\]|\\.)*"|\S*)', line)}
+        # RouterOS terse output may leave comments with spaces unquoted:
+        # comment=FuryNet default route dst-address=...
+        comment_match = re.search(r'(?:^|\s)comment=(.*?)(?=\s+[\w.-]+=|$)', line)
+        if comment_match:
+            fields["comment"] = comment_match.group(1).strip().strip('"')
         items.append({"flags": flags, "f": fields})
     return items
 
@@ -2480,7 +2485,7 @@ class App(QMainWindow):
             route_comments={x["f"].get("comment") for x in route_entries}
             primary_active=any("A" in x["flags"] and x["f"].get("comment") in ("VPN-MANAGER-DEFAULT","VPN-MANAGER-DEFAULT-2") for x in route_entries)
             backup_active=any("A" in x["flags"] and x["f"].get("comment") in ("VPN-MANAGER-WAN-FALLBACK-1","VPN-MANAGER-WAN-FALLBACK-2") for x in route_entries)
-            legacy_route=(route_count=="1" and bool(route_entries) and route_entries[0]["f"].get("comment")=="VPN-MANAGER-DEFAULT" and route_entries[0]["f"].get("gateway")==f["wg_interface"] and "I" not in route_entries[0]["flags"])
+            legacy_route=(route_count=="1" and is_legacy_managed_vpn_default(route_entries,f["wg_interface"]) and "I" not in route_entries[0]["flags"])
             route=(legacy_route or (route_count=="4" and {"VPN-MANAGER-DEFAULT","VPN-MANAGER-DEFAULT-2","VPN-MANAGER-WAN-FALLBACK-1","VPN-MANAGER-WAN-FALLBACK-2"}.issubset(route_comments) and (primary_active or backup_active)))
             wg=bool(d["wg"].strip()); peer_count=r.exec(f'/interface wireguard peers print count-only where interface={ros_q(f["wg_interface"])}').strip()
             handshake_match=re.search(r'last-handshake=("[^"]*"|\S+)',d["peer"])

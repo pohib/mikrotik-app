@@ -664,19 +664,26 @@ def nice_ceil(v):
 
 
 def find_legacy_managed_vpn_default(rows):
-    """Find one legacy direct-WireGuard default even when other managed failover routes exist."""
-    candidates = [
-        row for row in rows
-        if row["f"].get("dst-address") == "0.0.0.0/0"
-        and row["f"].get("comment") in {"VPN-MANAGER-DEFAULT", "FuryNet default route"}
-    ]
-    if len(candidates) != 1:
-        return None
-    route = candidates[0]["f"]
-    gateway = route.get("gateway", "")
-    if not gateway or "@" in gateway:
-        return None
-    return route
+    """Find only the old direct-WireGuard default, not recursive IP gateways."""
+    candidates = []
+    for row in rows:
+        fields = row.get("f", {})
+        if fields.get("dst-address") != "0.0.0.0/0":
+            continue
+        comment = fields.get("comment", "")
+        gateway = fields.get("gateway", "").strip()
+        if not gateway or "@" in gateway:
+            continue
+        if comment == "FuryNet default route":
+            candidates.append(fields)
+            continue
+        if comment != "VPN-MANAGER-DEFAULT" or "%" in gateway:
+            continue
+        try:
+            ipaddress.ip_address(gateway)
+        except ValueError:
+            candidates.append(fields)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def is_legacy_managed_vpn_default(rows, wg_interface):

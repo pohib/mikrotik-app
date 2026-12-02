@@ -235,6 +235,20 @@ def test_legacy_default_is_found_when_managed_failover_routes_already_exist():
     assert not manager.has_unrecognized_vpn_default_routes(defaults, managed, True)
 
 
+def test_recursive_primary_default_is_not_mistaken_for_legacy_interface_route():
+    rows = manager.parse_terse(
+        '0 Is comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1%furynet-wg immediate-gw= check-gateway=ping'
+    )
+    assert manager.find_legacy_managed_vpn_default(rows) is None
+
+
+def test_recursive_primary_ip_gateway_is_not_mistaken_for_legacy_interface_route():
+    rows = manager.parse_terse(
+        '0 As comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 immediate-gw=furynet-wg check-gateway=ping'
+    )
+    assert manager.find_legacy_managed_vpn_default(rows) is None
+
+
 def test_foreign_default_is_detected_even_when_manager_routes_are_present():
     rows = manager.parse_terse(
         '0 As comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 distance=2\n'

@@ -613,8 +613,9 @@ class RouterConnection:
         out = b"".join(out_parts).decode("utf-8", "replace")
         err = b"".join(err_parts).decode("utf-8", "replace")
         combined = (out + ("\n" + err if err else "")).strip()
-        if any(x in combined.lower() for x in ("failure:", "syntax error", "expected end of command", "bad command name", "bad parameter")):
-            raise RuntimeError(f"RouterOS отклонил команду:\n{command}\n{combined}")
+        routeros_error = routeros_command_error(combined)
+        if routeros_error:
+            raise RuntimeError(f"RouterOS отклонил команду:\n{command}\n{routeros_error}")
         if status not in (0, -1):
             raise RuntimeError(f"SSH exit status {status}: {combined}")
         return combined
@@ -795,6 +796,27 @@ def discover_routing_interfaces(route_rows, wireguard_rows, preferred_wan="", pr
         "wan_candidates": sorted(set(wan_candidates), key=str.casefold),
         "wg_candidates": sorted({x for x in wg_candidates if x}, key=str.casefold),
     }
+
+
+def routeros_command_error(output):
+    """Return a RouterOS CLI error marker instead of treating textual errors as success."""
+    lowered = str(output or "").lower()
+    markers = (
+        "failure:",
+        "syntax error",
+        "expected end of command",
+        "bad command name",
+        "bad parameter",
+        "invalid or unexpected",
+        "input does not match any value",
+        "not enough permissions",
+        "no such item",
+    )
+    for marker in markers:
+        position = lowered.find(marker)
+        if position >= 0:
+            return str(output).strip()[position:]
+    return ""
 
 
 def parse_terse(text):
@@ -995,8 +1017,8 @@ def vpn_failover_route_cmds(f):
     return [
         f'/ip route add dst-address=1.1.1.1/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10 comment="VPN-MANAGER-WG-PROBE-1"',
         f'/ip route add dst-address=8.8.8.8/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10 comment="VPN-MANAGER-WG-PROBE-2"',
-        f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT"',
-        f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT-2"',
+        f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1%{wg} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT"',
+        f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8%{wg} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT-2"',
         f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30 comment="VPN-MANAGER-WAN-FALLBACK-1"',
         f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30 comment="VPN-MANAGER-WAN-FALLBACK-2"',
     ]
@@ -5977,7 +5999,7 @@ class App(QMainWindow):
             legacy_route_comment=legacy_candidate.get("comment","FuryNet default route")
             self.cmd(r,
                 f'/ip route set [find where comment={ros_q(legacy_route_comment)}] '
-                f'comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@{table} '
+                f'comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1%{wg} '
                 'check-gateway=ping distance=1 target-scope=11'
             )
             by_comment["VPN-MANAGER-DEFAULT"]=[legacy_candidate]
@@ -5992,8 +6014,8 @@ class App(QMainWindow):
             fields={
                 "VPN-MANAGER-WG-PROBE-1":f'dst-address=1.1.1.1/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10',
                 "VPN-MANAGER-WG-PROBE-2":f'dst-address=8.8.8.8/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10',
-                "VPN-MANAGER-DEFAULT":f'dst-address=0.0.0.0/0 gateway=1.1.1.1@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
-                "VPN-MANAGER-DEFAULT-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
+                "VPN-MANAGER-DEFAULT":f'dst-address=0.0.0.0/0 gateway=1.1.1.1%{wg} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
+                "VPN-MANAGER-DEFAULT-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8%{wg} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
                 "VPN-MANAGER-WAN-FALLBACK-1":f'dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30',
                 "VPN-MANAGER-WAN-FALLBACK-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30',
             }[name]
@@ -6006,8 +6028,8 @@ class App(QMainWindow):
         expected_routes={
             "VPN-MANAGER-WG-PROBE-1":{"dst-address":"1.1.1.1/32","gateway":wg,"scope":"10"},
             "VPN-MANAGER-WG-PROBE-2":{"dst-address":"8.8.8.8/32","gateway":wg,"scope":"10"},
-            "VPN-MANAGER-DEFAULT":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"1","target-scope":"11","check-gateway":"ping"},
-            "VPN-MANAGER-DEFAULT-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"1","target-scope":"11","check-gateway":"ping"},
+            "VPN-MANAGER-DEFAULT":{"dst-address":"0.0.0.0/0","gateway":f"1.1.1.1%{wg}","distance":"1","target-scope":"11","check-gateway":"ping"},
+            "VPN-MANAGER-DEFAULT-2":{"dst-address":"0.0.0.0/0","gateway":f"8.8.8.8%{wg}","distance":"1","target-scope":"11","check-gateway":"ping"},
             "VPN-MANAGER-WAN-FALLBACK-1":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"2","target-scope":"30","check-gateway":"ping"},
             "VPN-MANAGER-WAN-FALLBACK-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"2","target-scope":"30","check-gateway":"ping"},
         }
@@ -6023,7 +6045,7 @@ class App(QMainWindow):
                     mismatch.append(f"{key}: expected {value}, got {actual_value or '<missing>'}")
             if mismatch: raise RuntimeError("Failover route "+name+" has unexpected parameters: "+"; ".join(mismatch))
             immediate=actual.get("immediate-gw","")
-            if name in primary_comments and immediate not in (wg, wg+"%"+wg) and not immediate.endswith("%"+wg):
+            if name in primary_comments and immediate not in (actual.get("gateway"), wg, wg+"%"+wg) and not immediate.endswith("%"+wg):
                 raise RuntimeError("Failover primary route "+name+" does not resolve through the WireGuard interface.")
             if name in backup_comments and immediate!=f["wan_interface"] and not immediate.endswith("%"+f["wan_interface"]):
                 raise RuntimeError("Failover backup route "+name+" does not resolve through the configured WAN interface.")

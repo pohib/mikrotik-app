@@ -220,6 +220,41 @@ def test_legacy_route_detection_reports_interface_mismatch_without_claiming_fore
     assert candidate is not None
     assert candidate["gateway"] == "furynet-wg"
 
+
+def test_legacy_default_is_found_when_managed_failover_routes_already_exist():
+    rows = manager.parse_terse(
+        '0 As comment=FuryNet default route dst-address=0.0.0.0/0 routing-table=vpn gateway=furynet-wg immediate-gw=furynet-wg distance=1\n'
+        '1 Is comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 distance=2 target-scope=11\n'
+        '2 Is comment=VPN-MANAGER-WAN-FALLBACK-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8 distance=2 target-scope=11\n'
+        '3 As comment=VPN-MANAGER-WG-PROBE-1 dst-address=1.1.1.1/32 routing-table=vpn gateway=furynet-wg scope=10\n'
+        '4 As comment=VPN-MANAGER-WG-PROBE-2 dst-address=8.8.8.8/32 routing-table=vpn gateway=furynet-wg scope=10'
+    )
+    assert manager.find_legacy_managed_vpn_default(rows)["gateway"] == "furynet-wg"
+    defaults = [row for row in rows if row["f"].get("dst-address") == "0.0.0.0/0"]
+    managed = [row for row in rows if row["f"].get("comment", "").startswith("VPN-MANAGER-")]
+    assert not manager.has_unrecognized_vpn_default_routes(defaults, managed, True)
+
+
+def test_foreign_default_is_detected_even_when_manager_routes_are_present():
+    rows = manager.parse_terse(
+        '0 As comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1 distance=2\n'
+        '1 As comment=custom-route dst-address=0.0.0.0/0 routing-table=vpn gateway=192.0.2.1'
+    )
+    defaults = [row for row in rows if row["f"].get("dst-address") == "0.0.0.0/0"]
+    managed = [row for row in rows if row["f"].get("comment", "").startswith("VPN-MANAGER-")]
+    assert manager.has_unrecognized_vpn_default_routes(defaults, managed, False)
+
+
+def test_wan_fallback_routes_use_main_table_scope_for_recursive_gateway_resolution():
+    commands = manager.vpn_failover_route_cmds({
+        "route_table": "vpn",
+        "wg_interface": "furynet-wg",
+    })
+    assert "gateway=1.1.1.1@main" in commands[4]
+    assert "gateway=8.8.8.8@main" in commands[5]
+    assert "target-scope=30" in commands[4]
+    assert "target-scope=30" in commands[5]
+
 def test_whatsapp_preset_contains_service_domains_and_all_published_ipv4_entries():
     preset = manager.PRESETS["WhatsApp"]
     domains = [target for target in preset if manager.normalize_target(target)[1] == "Домен"]

@@ -86,6 +86,30 @@ def test_routing_interface_discovery_does_not_guess_when_only_wan_routes_are_ina
     assert discovered["wg_candidates"] == []
 
 
+def test_main_default_route_validation_uses_active_resolved_interface():
+    rows = manager.parse_terse(
+        '0 As dst-address=0.0.0.0/0 routing-table=main gateway=192.168.1.1 '
+        'immediate-gw=192.168.1.1%ether1\n'
+        '1 Is dst-address=0.0.0.0/0 routing-table=main gateway=192.0.2.1 '
+        'immediate-gw=192.0.2.1%ether2\n'
+        '2 Xs dst-address=0.0.0.0/0 routing-table=main gateway=192.0.2.2 '
+        'immediate-gw=192.0.2.2%ether3'
+    )
+    assert manager.main_default_uses_interface(rows, "ether1")
+    assert not manager.main_default_uses_interface(rows, "ether2")
+    assert not manager.main_default_uses_interface(rows, "ether3")
+    assert not manager.main_default_uses_interface(rows, "WAN")
+
+
+def test_main_default_route_supports_pppoe_and_bare_interface_gateways():
+    pppoe = manager.parse_terse(
+        '0 As dst-address=0.0.0.0/0 routing-table=main '
+        'gateway=pppoe-provider immediate-gw=pppoe-provider'
+    )
+    assert manager.main_default_uses_interface(pppoe, "pppoe-provider")
+    assert manager.route_interface_name(pppoe[0]["f"]) == "pppoe-provider"
+
+
 def test_legacy_furynet_default_route_with_routeros_semicolon_comment_is_managed():
     # RouterOS can render the comment as ";;; text" instead of comment=...
     rows = manager.parse_terse(

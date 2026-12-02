@@ -219,3 +219,25 @@ def test_legacy_route_detection_reports_interface_mismatch_without_claiming_fore
     candidate = manager.find_legacy_managed_vpn_default(rows)
     assert candidate is not None
     assert candidate["gateway"] == "furynet-wg"
+
+def test_whatsapp_preset_contains_service_domains_and_all_published_ipv4_entries():
+    preset = manager.PRESETS["WhatsApp"]
+    domains = [target for target in preset if manager.normalize_target(target)[1] == "Домен"]
+    addresses = [target for target in preset if manager.normalize_target(target)[1] != "Домен"]
+
+    assert len(domains) == 87
+    assert len(addresses) == 229
+    assert {
+        "whatsapp.com", "whatsapp.net", "whatsapp.biz", "wa.me", "wl.co",
+        "api.whatsapp.com", "web.whatsapp.com", "mmg.whatsapp.com",
+        "graph.facebook.com", "lookaside.fbsbx.com",
+    }.issubset(set(domains))
+    assert "facebook.com" not in domains
+    assert "fbcdn.net" not in domains
+    assert "instagram.com" not in domains
+    assert all(manager.normalize_target(value)[1] in {"IPv4-адрес", "IPv4-сеть"} for value in addresses)
+    assert all(int(value.rsplit("/", 1)[1]) >= 31 for value in addresses)
+    assert "157.240.0.60/31" in addresses
+    assert "163.70.159.60/31" in addresses
+    assert "3.33.221.48/32" in addresses
+

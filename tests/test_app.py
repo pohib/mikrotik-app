@@ -300,6 +300,124 @@ def test_failover_reconciles_partial_legacy_routes_and_repairs_wan_scope():
     assert any('comment="VPN-MANAGER-WAN-FALLBACK-2"' in cmd and "target-scope=30" in cmd for cmd in fake_manager.commands)
     assert any('comment="VPN-MANAGER-DEFAULT-2"' in cmd and cmd.startswith('/ip route add') for cmd in fake_manager.commands)
 
+
+def test_apply_target_skips_existing_domain_even_without_manager_comment():
+    class FakeRouter:
+        def __init__(self):
+            self.commands = []
+
+        def exec(self, command):
+            self.commands.append(command)
+            return "1"
+
+    class FakeManager:
+        settings = {"address_list": "vpn_domains"}
+
+        def __init__(self):
+            self.commands = []
+
+        def cmd(self, router, command):
+            self.commands.append(command)
+
+    router = FakeRouter()
+    fake_manager = FakeManager()
+    result = manager.App.apply_target(fake_manager, router, "example.com", "Домен")
+
+    assert result == "already_present"
+    assert len(router.commands) == 1
+    assert 'where name="example.com"' in router.commands[0]
+    assert fake_manager.commands == []
+
+
+def test_apply_target_adds_domain_when_it_is_missing():
+    class FakeRouter:
+        def exec(self, command):
+            return "0"
+
+    class FakeManager:
+        settings = {"address_list": "vpn_domains"}
+
+        def __init__(self):
+            self.commands = []
+
+        def cmd(self, router, command):
+            self.commands.append(command)
+
+    fake_manager = FakeManager()
+    result = manager.App.apply_target(fake_manager, FakeRouter(), "example.com", "Домен")
+
+    assert result == "added"
+    assert len(fake_manager.commands) == 1
+    assert 'name=example.com' in fake_manager.commands[0]
+
+
+def test_apply_target_skips_existing_ip_or_cidr_in_configured_address_list():
+    class FakeRouter:
+        def __init__(self):
+            self.commands = []
+
+        def exec(self, command):
+            self.commands.append(command)
+            return "1"
+
+    class FakeManager:
+        settings = {"address_list": "vpn_domains"}
+
+        def __init__(self):
+            self.commands = []
+
+        def cmd(self, router, command):
+            self.commands.append(command)
+
+    for target in ("203.0.113.7", "203.0.113.0/24"):
+        router = FakeRouter()
+        fake_manager = FakeManager()
+        result = manager.App.apply_target(fake_manager, router, target, "IP")
+
+        assert result == "already_present"
+        assert len(router.commands) == 1
+        assert 'list="vpn_domains"' in router.commands[0]
+        assert f'address="{target}"' in router.commands[0]
+        assert fake_manager.commands == []
+
+
+def test_apply_target_adds_ip_or_cidr_when_missing_from_configured_list():
+    class FakeRouter:
+        def exec(self, command):
+            return "0"
+
+    class FakeManager:
+        settings = {"address_list": "vpn_domains"}
+
+        def __init__(self):
+            self.commands = []
+
+        def cmd(self, router, command):
+            self.commands.append(command)
+
+    for target in ("203.0.113.7", "203.0.113.0/24"):
+        fake_manager = FakeManager()
+        result = manager.App.apply_target(fake_manager, FakeRouter(), target, "IP")
+
+        assert result == "added"
+        assert len(fake_manager.commands) == 1
+        assert f'address={target}' in fake_manager.commands[0]
+
+
+def test_apply_target_fails_closed_when_router_duplicate_check_is_unreadable():
+    class FakeRouter:
+        def exec(self, command):
+            return "router command failed"
+
+    class FakeManager:
+        settings = {"address_list": "vpn_domains"}
+
+        def cmd(self, router, command):
+            raise AssertionError("Must not add when duplicate check failed")
+
+    with pytest.raises(RuntimeError, match="Не удалось проверить"):
+        manager.App.apply_target(FakeManager(), FakeRouter(), "example.com", "Домен")
+
 def test_whatsapp_preset_contains_service_domains_and_all_published_ipv4_entries():
     preset = manager.PRESETS["WhatsApp"]
     domains = [target for target in preset if manager.normalize_target(target)[1] == "Домен"]

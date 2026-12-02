@@ -1559,7 +1559,7 @@ class App(QMainWindow):
     def load_settings(self):
         try: cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
         except Exception: cfg = {}
-        defaults = {"host":"", "port":"2313", "username":"pwned", "auth_method":"key", "key_file":"", "wan_base":"ether1", "wan_mode":"DHCP", "wan_vlan_id":"", "wan_pppoe_name":"pppoe-wan", "wan_static_address":"", "wan_static_gateway":"", "wan_static_dns":"1.1.1.1,8.8.8.8", "lan_bridge":"bridge", "lan_ports":"ether2,ether3,ether4", "lan_address":"192.168.88.1/24", "dhcp_pool":"192.168.88.10-192.168.88.254", "lan_interface":"INTERNET", "lan_subnet":"192.168.0.0/24", "lan_dns":"192.168.0.2", "route_table":"vpn", "wg_interface":"furynet-wg", "wan_interface":"WAN", "address_list":"vpn_domains", "doh_enabled":"1", "doh_url":"https://dns.google/dns-query", "doh_bootstrap":"8.8.8.8, 8.8.4.4", "doh_verify_cert":"1", "wg_public_key":"", "wg_endpoint":"", "wg_port":"51820", "wg_allowed":"0.0.0.0/0", "wg_address":"", "wg_keepalive":"25", "wg_mtu":"1240", "dependency_groups":"{}", "managed_targets":"[]", "terminal_favorites":"[]", "terminal_sets":"{}", "ui_theme":"default", "ui_font_size":"10", "ui_density":"normal", "ui_start_page":"0", "confirm_exit":"1", "lan_map_history":"{}", "lan_scan_subnet":""}
+        defaults = {"host":"", "port":"2313", "username":"pwned", "auth_method":"key", "key_file":"", "wan_base":"ether1", "wan_mode":"DHCP", "wan_vlan_id":"", "wan_pppoe_name":"pppoe-wan", "wan_static_address":"", "wan_static_gateway":"", "wan_static_dns":"1.1.1.1,8.8.8.8", "lan_bridge":"bridge", "lan_ports":"ether2,ether3,ether4", "lan_address":"192.168.88.1/24", "dhcp_pool":"192.168.88.10-192.168.88.254", "lan_interface":"", "lan_subnet":"192.168.0.0/24", "lan_dns":"192.168.0.2", "route_table":"vpn", "wg_interface":"", "wan_interface":"", "address_list":"vpn_domains", "doh_enabled":"1", "doh_url":"https://dns.google/dns-query", "doh_bootstrap":"8.8.8.8, 8.8.4.4", "doh_verify_cert":"1", "wg_public_key":"", "wg_endpoint":"", "wg_port":"51820", "wg_allowed":"0.0.0.0/0", "wg_address":"", "wg_keepalive":"25", "wg_mtu":"1240", "dependency_groups":"{}", "managed_targets":"[]", "terminal_favorites":"[]", "terminal_sets":"{}", "ui_theme":"default", "ui_font_size":"10", "ui_density":"normal", "ui_start_page":"0", "confirm_exit":"1", "lan_map_history":"{}", "lan_scan_subnet":""}
         defaults.update({k:str(v) for k,v in cfg.items() if k in defaults})
         return defaults
 
@@ -2495,6 +2495,9 @@ class App(QMainWindow):
             self.save_settings(); f=dict(self.settings)
             if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}",f["route_table"]): raise ValueError("Некорректное имя routing table.")
             if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}",f["address_list"]): raise ValueError("Некорректное имя address-list.")
+            for key,label in (("lan_interface","LAN interface"),("wan_interface","WAN interface"),("wg_interface","WireGuard interface")):
+                if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}",f[key]):
+                    raise ValueError(f"{label} не задан. Нажми «Найти LAN/WAN автоматически» или укажи интерфейс вручную.")
             ipaddress.ip_network(f["lan_subnet"],strict=False); ipaddress.ip_address(f["lan_dns"])
         except Exception as exc:
             QMessageBox.warning(self,"Проверь параметры",str(exc)); return

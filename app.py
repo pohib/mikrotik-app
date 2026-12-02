@@ -392,8 +392,13 @@ def main_default_uses_interface(rows, interface):
     """Check the resolved egress interface, not incidental text in print output."""
     if not interface:
         return False
-    return any(interface in route_interface_names(row.get("f", {}))
-               for row in active_main_default_routes(rows))
+    active = active_main_default_routes(rows)
+    # Do not silently accept ECMP or multiple active uplinks: the configured
+    # WAN must be the sole resolved egress for every active main default.
+    return bool(active) and all(
+        route_interface_names(row.get("f", {})) == {interface}
+        for row in active
+    )
 
 
 def format_interface_inventory(rows):

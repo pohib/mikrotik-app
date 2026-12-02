@@ -348,6 +348,11 @@ def is_legacy_managed_vpn_default(rows, wg_interface):
     return bool(route and route.get("gateway") == wg_interface)
 
 
+def has_unrecognized_vpn_default_routes(defaults, managed_route_entries, legacy):
+    """True only when defaults exist but none belongs to this manager."""
+    return bool(defaults) and not managed_route_entries and not legacy
+
+
 def route_interface_names(fields):
     """Extract all resolved egress interfaces, including ECMP next hops."""
     names = set()
@@ -5606,9 +5611,10 @@ class App(QMainWindow):
         legacy=(bool(legacy_candidate and legacy_candidate.get("gateway")==wg)
                 and not any(by_comment[name] for name in required if name != "VPN-MANAGER-DEFAULT"))
         complete=(len(defaults)==4 and all(len(by_comment[name])==1 for name in required))
-        if not any(by_comment[name] for name in required):
-            if defaults:
-                raise RuntimeError("В VPN-таблице уже есть сторонние default routes. Мастер не перезаписывает их.")
+        managed_route_entries=[x for name in required for x in by_comment[name]]
+        if has_unrecognized_vpn_default_routes(defaults,managed_route_entries,legacy):
+            raise RuntimeError("В VPN-таблице уже есть сторонние default routes. Мастер не перезаписывает их.")
+        if not defaults and not managed_route_entries:
             for command in vpn_failover_route_cmds(f):
                 self.cmd(r,command)
         elif legacy:

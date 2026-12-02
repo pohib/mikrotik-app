@@ -134,6 +134,16 @@ def test_main_default_route_supports_pppoe_and_bare_interface_gateways():
     assert manager.route_interface_name(pppoe[0]["f"]) == "pppoe-provider"
 
 
+def test_parse_terse_semicolon_comment_does_not_pollute_status_flags():
+    rows = manager.parse_terse(
+        '0 As ;;; Proxy interface dst-address=0.0.0.0/0 '
+        'routing-table=main gateway=192.0.2.1 immediate-gw=192.0.2.1%ether1'
+    )
+    assert len(rows) == 1
+    assert rows[0]["flags"] == {"A", "s"}
+    assert rows[0]["f"]["comment"] == "Proxy interface"
+
+
 def test_legacy_furynet_default_route_with_routeros_semicolon_comment_is_managed():
     # RouterOS can render the comment as ";;; text" instead of comment=...
     rows = manager.parse_terse(

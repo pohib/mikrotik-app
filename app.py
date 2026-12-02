@@ -35,7 +35,7 @@ ADDRESS_LIST_DEFAULT = "vpn_domains"
 
 # DoH endpoints explicitly listed as compatible with RouterOS by MikroTik.
 # Bootstrap DNS is used only to resolve the DoH hostname before HTTPS connects.
-DOH_# WhatsApp endpoint inventory sources (reviewed 2026-12-02):
+# WhatsApp endpoint inventory sources (reviewed 2026-12-02):
 # - Domains: amartinawi/whatsapp-domains, updated 2026-09-27.
 #   Use service root domains with match-subdomain plus exact WhatsApp hosts on Meta's
 #   shared infrastructure; do not route broad facebook.com/fbcdn.net/instagram.com suffixes.
@@ -366,7 +366,7 @@ WHATSAPP_IPV4_TARGETS = (
     "185.60.219.60/31",
 )
 
-PRESETS = {
+DOH_PRESETS = {
     "Google Public DNS": ("https://dns.google/dns-query", "8.8.8.8, 8.8.4.4"),
     "Cloudflare · стандартный": ("https://cloudflare-dns.com/dns-query", "1.1.1.1, 1.0.0.1"),
     "Cloudflare · блокировка вредоносных сайтов": ("https://security.cloudflare-dns.com/dns-query", "1.1.1.2, 1.0.0.2"),

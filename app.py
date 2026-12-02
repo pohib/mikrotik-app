@@ -422,15 +422,10 @@ def select_unique_interface(candidates, preferred=""):
 def discover_routing_interfaces(route_rows, wireguard_rows, preferred_wan="", preferred_wg=""):
     """Resolve WAN from active main defaults and WG from actual RouterOS interfaces."""
     wan_candidates = []
-    for row in route_rows:
+    # Only active, enabled main-table defaults can identify the current WAN.
+    # Inactive, disabled and non-main routes are never used as candidates.
+    for row in active_main_default_routes(route_rows):
         fields = row.get("f", {})
-        flags = row.get("flags", set())
-        # Only an active main-table default route can identify the current WAN.
-        # Disabled and inactive routes are retained by RouterOS print output but
-        # must never win automatic interface discovery.
-        if "A" not in flags or "I" in flags or "X" in flags:
-            continue
-        gateway = fields.get("immediate-gw", "")
         wan_candidates.extend(route_interface_names(fields))
     # A configured WireGuard interface is a valid candidate even when its peer
     # is offline; disabled interfaces (X) are not.

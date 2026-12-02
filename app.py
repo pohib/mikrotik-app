@@ -348,6 +348,35 @@ def is_legacy_managed_vpn_default(rows, wg_interface):
     return bool(route and route.get("gateway") == wg_interface)
 
 
+def select_unique_interface(candidates, preferred=""):
+    """Select an interface deterministically; never guess when discovery is ambiguous."""
+    names = sorted({str(name).strip() for name in candidates if str(name).strip()}, key=str.casefold)
+    if preferred and preferred in names:
+        return preferred
+    return names[0] if len(names) == 1 else ""
+
+
+def discover_routing_interfaces(route_rows, wireguard_rows, preferred_wan="", preferred_wg=""):
+    """Resolve WAN from active main defaults and WG from actual RouterOS interfaces."""
+    wan_candidates = []
+    for row in route_rows:
+        fields = row.get("f", {})
+        if "I" in row.get("flags", set()):
+            continue
+        gateway = fields.get("immediate-gw", "")
+        if "%" in gateway:
+            wan_candidates.append(gateway.rsplit("%", 1)[-1])
+        elif gateway and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", gateway):
+            wan_candidates.append(gateway)
+    wg_candidates = [row.get("f", {}).get("name", "") for row in wireguard_rows]
+    return {
+        "wan_interface": select_unique_interface(wan_candidates, preferred_wan),
+        "wg_interface": select_unique_interface(wg_candidates, preferred_wg),
+        "wan_candidates": sorted(set(wan_candidates), key=str.casefold),
+        "wg_candidates": sorted({x for x in wg_candidates if x}, key=str.casefold),
+    }
+
+
 def parse_terse(text):
     """Разбор вывода RouterOS `print terse`: список {'flags': set, 'f': dict}."""
     items = []
@@ -2408,11 +2437,13 @@ class App(QMainWindow):
                 "addresses":r.exec("/ip address print terse"),
                 "dhcp":r.exec("/ip dhcp-server print terse where disabled=no"),
                 "dhcp_networks":r.exec("/ip dhcp-server network print terse"),
-                "routes":r.exec("/ip route print terse where dst-address=0.0.0.0/0"),
+                "routes":r.exec("/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main"),
                 "interfaces":r.exec("/interface print terse"),
+                "wireguard":r.exec("/interface wireguard print terse"),
             }
             addresses=parse_terse(raw["addresses"]); dhcps=parse_terse(raw["dhcp"])
             networks=parse_terse(raw["dhcp_networks"]); routes=parse_terse(raw["routes"])
+            routing_profile=discover_routing_interfaces(routes,parse_terse(raw["wireguard"]),self.settings.get("wan_interface",""),self.settings.get("wg_interface",""))
             private=[]
             for item in addresses:
                 f=item["f"]
@@ -2421,11 +2452,7 @@ class App(QMainWindow):
                     if iface.version==4 and iface.ip.is_private and not iface.ip.is_loopback:
                         private.append((f.get("interface",""),str(iface),str(iface.ip),str(iface.network)))
                 except Exception: pass
-            wan_candidates=[]
-            for item in routes:
-                gw=item["f"].get("immediate-gw","")
-                if "%" in gw: wan_candidates.append(gw.rsplit("%",1)[-1])
-            wan=wan_candidates[0] if wan_candidates else self.settings.get("wan_interface","WAN")
+            wan=routing_profile["wan_interface"] or self.settings.get("wan_interface","")
             dhcp_ifaces=[]
             for item in dhcps:
                 f=item["f"]
@@ -2439,7 +2466,10 @@ class App(QMainWindow):
             selected=next(iter(unique.values()))
             iface,address,ip,network=selected
             chosen_dns=ip
-            self.q.put(("LAN_DISCOVERY",{"ok":True,"interface":iface,"address":address,"ip":ip,"network":network,"dns":chosen_dns,"wan":wan,"dhcp":iface in dhcp_ifaces,"message":f"Найден LAN: {iface}, адрес {address}, сеть {network}. WAN-кандидат: {wan}. DHCP {'обнаружен' if iface in dhcp_ifaces else 'не обнаружен на этом интерфейсе'}."}))
+            wg=routing_profile["wg_interface"]
+            wan_note=wan or ("неоднозначно: "+", ".join(routing_profile["wan_candidates"]) if routing_profile["wan_candidates"] else "не найден")
+            wg_note=wg or ("неоднозначно: "+", ".join(routing_profile["wg_candidates"]) if routing_profile["wg_candidates"] else "не найден")
+            self.q.put(("LAN_DISCOVERY",{"ok":True,"interface":iface,"address":address,"ip":ip,"network":network,"dns":chosen_dns,"wan":wan,"wg":wg,"dhcp":iface in dhcp_ifaces,"message":f"Найден LAN: {iface}, адрес {address}, сеть {network}. WAN: {wan_note}. WireGuard: {wg_note}. DHCP {'обнаружен' if iface in dhcp_ifaces else 'не обнаружен на этом интерфейсе'}."}))
         self.run_job("Автоопределение LAN…",job)
 
     def on_lan_discovery(self,payload):
@@ -2447,7 +2477,11 @@ class App(QMainWindow):
             self.vpn_setup_status.setText("LAN не определён автоматически")
             self.vpn_setup_report.setPlainText(payload["message"]+"\n\nКандидаты:\n"+ "\n".join(f"• {x[0]} — {x[1]}" for x in payload.get("candidates",[])))
             return
-        values={"lan_interface":payload["interface"],"lan_subnet":payload["network"],"lan_dns":payload["dns"],"wan_interface":payload["wan"]}
+        values={"lan_interface":payload["interface"],"lan_subnet":payload["network"],"lan_dns":payload["dns"]}
+        if payload.get("wan"):
+            values["wan_interface"]=payload["wan"]
+        if payload.get("wg"):
+            values["wg_interface"]=payload["wg"]
         self.settings.update(values)
         for key,value in values.items():
             if key in self.inputs: self.inputs[key].setText(value)

@@ -1615,7 +1615,7 @@ class App(QMainWindow):
     def load_settings(self):
         try: cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
         except Exception: cfg = {}
-        defaults = {"host":"", "port":"2313", "username":"pwned", "auth_method":"key", "key_file":"", "wan_base":"ether1", "wan_mode":"DHCP", "wan_vlan_id":"", "wan_pppoe_name":"pppoe-wan", "wan_static_address":"", "wan_static_gateway":"", "wan_static_dns":"1.1.1.1,8.8.8.8", "lan_bridge":"bridge", "lan_ports":"ether2,ether3,ether4", "lan_address":"192.168.88.1/24", "dhcp_pool":"192.168.88.10-192.168.88.254", "lan_interface":"", "lan_subnet":"192.168.0.0/24", "lan_dns":"192.168.0.2", "route_table":"vpn", "wg_interface":"", "wan_interface":"", "address_list":"vpn_domains", "doh_enabled":"1", "doh_url":"https://dns.google/dns-query", "doh_bootstrap":"8.8.8.8, 8.8.4.4", "doh_verify_cert":"1", "wg_public_key":"", "wg_endpoint":"", "wg_port":"51820", "wg_allowed":"0.0.0.0/0", "wg_address":"", "wg_keepalive":"25", "wg_mtu":"1240", "dependency_groups":"{}", "managed_targets":"[]", "terminal_favorites":"[]", "terminal_sets":"{}", "ui_theme":"default", "ui_font_size":"10", "ui_density":"normal", "ui_start_page":"0", "confirm_exit":"1", "lan_map_history":"{}", "lan_scan_subnet":""}
+        defaults = {"host":"", "port":"2313", "username":"pwned", "auth_method":"key", "key_file":"", "wan_base":"", "wan_mode":"DHCP", "wan_vlan_id":"", "wan_pppoe_name":"pppoe-wan", "wan_static_address":"", "wan_static_gateway":"", "wan_static_dns":"1.1.1.1,8.8.8.8", "lan_bridge":"bridge", "lan_ports":"", "lan_address":"192.168.88.1/24", "dhcp_pool":"192.168.88.10-192.168.88.254", "lan_interface":"", "lan_subnet":"192.168.0.0/24", "lan_dns":"192.168.0.2", "route_table":"vpn", "wg_interface":"", "wan_interface":"", "address_list":"vpn_domains", "doh_enabled":"1", "doh_url":"https://dns.google/dns-query", "doh_bootstrap":"8.8.8.8, 8.8.4.4", "doh_verify_cert":"1", "wg_public_key":"", "wg_endpoint":"", "wg_port":"51820", "wg_allowed":"0.0.0.0/0", "wg_address":"", "wg_keepalive":"25", "wg_mtu":"1240", "dependency_groups":"{}", "managed_targets":"[]", "terminal_favorites":"[]", "terminal_sets":"{}", "ui_theme":"default", "ui_font_size":"10", "ui_density":"normal", "ui_start_page":"0", "confirm_exit":"1", "lan_map_history":"{}", "lan_scan_subnet":""}
         defaults.update({k:str(v) for k,v in cfg.items() if k in defaults})
         return defaults
 
@@ -2294,7 +2294,7 @@ class App(QMainWindow):
         self.initial_setup_inputs={}
         self.initial_setup_mode=QComboBox(); self.initial_setup_mode.addItems(["DHCP","PPPoE","Static IPv4"]); self.initial_setup_mode.setCurrentText(self.settings.get("wan_mode","DHCP"))
         self.initial_setup_inputs["wan_mode"]=self.initial_setup_mode
-        self.initial_setup_wan_base=QLineEdit(self.settings.get("wan_base","ether1")); self.initial_setup_inputs["wan_base"]=self.initial_setup_wan_base
+        self.initial_setup_wan_base=QLineEdit(self.settings.get("wan_base","")); self.initial_setup_wan_base.setPlaceholderText("Имя физического WAN-порта, например ether1"); self.initial_setup_inputs["wan_base"]=self.initial_setup_wan_base
         self.initial_setup_vlan=QLineEdit(self.settings.get("wan_vlan_id","")); self.initial_setup_vlan.setPlaceholderText("Пусто — без VLAN; обычно 10, 35, 100 и т. п."); self.initial_setup_inputs["wan_vlan_id"]=self.initial_setup_vlan
         self.initial_setup_pppoe_name=QLineEdit(self.settings.get("wan_pppoe_name","pppoe-wan")); self.initial_setup_inputs["wan_pppoe_name"]=self.initial_setup_pppoe_name
         self.initial_setup_user=QLineEdit(); self.initial_setup_user.setPlaceholderText("Логин из договора провайдера")
@@ -2302,8 +2302,8 @@ class App(QMainWindow):
         self.initial_setup_static_address=QLineEdit(self.settings.get("wan_static_address","")); self.initial_setup_static_address.setPlaceholderText("Например: 203.0.113.10/29")
         self.initial_setup_static_gateway=QLineEdit(self.settings.get("wan_static_gateway","")); self.initial_setup_static_gateway.setPlaceholderText("Шлюз провайдера")
         self.initial_setup_static_dns=QLineEdit(self.settings.get("wan_static_dns","1.1.1.1,8.8.8.8")); self.initial_setup_static_dns.setPlaceholderText("DNS IPv4 через запятую")
-        self.initial_setup_bridge=QLineEdit(self.settings.get("lan_bridge","bridge")); self.initial_setup_inputs["lan_bridge"]=self.initial_setup_bridge
-        self.initial_setup_ports=QLineEdit(self.settings.get("lan_ports","ether2,ether3,ether4")); self.initial_setup_ports.setPlaceholderText("ether2,ether3,ether4")
+        self.initial_setup_bridge=QLineEdit(self.settings.get("lan_bridge","bridge")); self.initial_setup_bridge.setPlaceholderText("Например: bridge-lan"); self.initial_setup_inputs["lan_bridge"]=self.initial_setup_bridge
+        self.initial_setup_ports=QLineEdit(self.settings.get("lan_ports","")); self.initial_setup_ports.setPlaceholderText("Фактические LAN-порты через запятую")
         self.initial_setup_address=QLineEdit(self.settings.get("lan_address","192.168.88.1/24")); self.initial_setup_inputs["lan_address"]=self.initial_setup_address
         self.initial_setup_pool=QLineEdit(self.settings.get("dhcp_pool","192.168.88.10-192.168.88.254")); self.initial_setup_inputs["dhcp_pool"]=self.initial_setup_pool
         setup_form=QFormLayout(); setup_form.setVerticalSpacing(10); setup_form.setHorizontalSpacing(18)
@@ -2339,7 +2339,7 @@ class App(QMainWindow):
         base.layout().addWidget(self.initial_setup_ack)
         pppoe_help=QLabel("Для контроля связи мастер использует два публичных ICMP probe-адреса: 1.1.1.1 и 8.8.8.8. Если оба перестанут отвечать через WireGuard, активируется резервный маршрут через WAN. Если сеть VPN-провайдера блокирует ICMP до обоих адресов, будет выбран прямой WAN даже при работающем туннеле.")
         pppoe_help.setObjectName("Muted"); pppoe_help.setWordWrap(True); base.layout().addWidget(pppoe_help)
-        setup_help=QLabel("ЧТО НАЖИМАТЬ\n1. Выбери DHCP, PPPoE или Static IPv4 по данным провайдера.\n2. Укажи физический WAN-порт (обычно ether1). Если провайдер требует VLAN, введи VLAN ID; иначе оставь поле пустым.\n3. Для PPPoE введи логин и пароль.\n4. Укажи LAN-порты, куда будут подключаться компьютеры/точки доступа. Не указывай WAN-порт.\n5. Проверь адрес LAN-шлюза и DHCP pool: пул должен находиться в этой же подсети и не включать адрес самого роутера.\n6. Отметь подтверждение, нажми «Подготовить первичную настройку», затем внимательно проверь команды в общем предпросмотре и только после этого нажми «Применить изменения».")
+        setup_help=QLabel("ЧТО НАЖИМАТЬ\n1. Выбери DHCP, PPPoE или Static IPv4 по данным провайдера.\n2. Укажи фактическое имя физического WAN-порта. Если провайдер требует VLAN, введи VLAN ID; иначе оставь поле пустым.\n3. Для PPPoE введи логин и пароль.\n4. Укажи LAN-порты, куда будут подключаться компьютеры/точки доступа. Не указывай WAN-порт.\n5. Проверь адрес LAN-шлюза и DHCP pool: пул должен находиться в этой же подсети и не включать адрес самого роутера.\n6. Отметь подтверждение, нажми «Подготовить первичную настройку», затем внимательно проверь команды в общем предпросмотре и только после этого нажми «Применить изменения».")
         setup_help.setObjectName("Muted"); setup_help.setWordWrap(True); base.layout().addWidget(setup_help)
         static_help=QLabel("Для Static IPv4 введи WAN address с маской, шлюз провайдера и DNS-серверы. Шлюз должен находиться в WAN subnet. При использовании VLAN адрес и шлюз назначаются логическому VLAN-интерфейсу, а не физическому порту.")
         static_help.setObjectName("Muted"); static_help.setWordWrap(True); base.layout().addWidget(static_help)
@@ -2430,6 +2430,7 @@ class App(QMainWindow):
         ports=[x.strip() for x in self.initial_setup_ports.text().split(",") if x.strip()]
         if mode not in ("DHCP","PPPoE","Static IPv4"): raise ValueError("Выбери DHCP, PPPoE или Static IPv4.")
         for value,label in ((base,"WAN interface"),(bridge,"LAN bridge")):
+            if not value: raise ValueError(f"Укажи имя {label} из списка интерфейсов MikroTik.")
             if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}",value): raise ValueError(f"Некорректное имя {label}: {value}")
         if not ports: raise ValueError("Укажи хотя бы один LAN-порт для bridge.")
         if len(set(ports))!=len(ports): raise ValueError("В списке LAN-портов есть дубликаты.")

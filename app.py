@@ -407,6 +407,10 @@ def parse_terse(text):
         # RouterOS terse output may leave comments with spaces unquoted:
         # comment=FuryNet default route dst-address=...
         comment_match = re.search(r'(?:^|\s)comment=(.*?)(?=\s+[\w.-]+=|$)', line)
+        if not comment_match:
+            # Some RouterOS versions render the print comment as a ;;; field
+            # instead of comment=, including for multiword comments.
+            comment_match = re.search(r'(?:^|\s);;;\s*(.*?)(?=\s+[\w.-]+=|$)', line)
         if comment_match:
             fields["comment"] = comment_match.group(1).strip().strip('"')
         items.append({"flags": flags, "f": fields})

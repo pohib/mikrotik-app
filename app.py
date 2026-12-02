@@ -660,13 +660,15 @@ def nice_ceil(v):
 
 
 def find_legacy_managed_vpn_default(rows):
-    """Return the app's previous single-route VPN default, without assuming its interface name."""
-    defaults = [row for row in rows if row["f"].get("dst-address") == "0.0.0.0/0"]
-    if len(defaults) != 1:
+    """Find one legacy direct-WireGuard default even when other managed failover routes exist."""
+    candidates = [
+        row for row in rows
+        if row["f"].get("dst-address") == "0.0.0.0/0"
+        and row["f"].get("comment") in {"VPN-MANAGER-DEFAULT", "FuryNet default route"}
+    ]
+    if len(candidates) != 1:
         return None
-    route = defaults[0]["f"]
-    if route.get("comment") not in {"VPN-MANAGER-DEFAULT", "FuryNet default route"}:
-        return None
+    route = candidates[0]["f"]
     gateway = route.get("gateway", "")
     if not gateway or "@" in gateway:
         return None
@@ -680,8 +682,17 @@ def is_legacy_managed_vpn_default(rows, wg_interface):
 
 
 def has_unrecognized_vpn_default_routes(defaults, managed_route_entries, legacy):
-    """True only when defaults exist but none belongs to this manager."""
-    return bool(defaults) and not managed_route_entries and not legacy
+    """Return True when any default route is not positively identified as manager-owned."""
+    managed_comments = {
+        "VPN-MANAGER-DEFAULT",
+        "VPN-MANAGER-DEFAULT-2",
+        "VPN-MANAGER-WAN-FALLBACK-1",
+        "VPN-MANAGER-WAN-FALLBACK-2",
+    }
+    known = {row["f"].get("comment") for row in managed_route_entries}
+    if legacy:
+        known.add("FuryNet default route")
+    return any(row["f"].get("comment") not in known | managed_comments for row in defaults)
 
 
 def route_interface_names(fields):
@@ -983,8 +994,8 @@ def vpn_failover_route_cmds(f):
         f'/ip route add dst-address=8.8.8.8/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10 comment="VPN-MANAGER-WG-PROBE-2"',
         f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT"',
         f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11 comment="VPN-MANAGER-DEFAULT-2"',
-        f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=11 comment="VPN-MANAGER-WAN-FALLBACK-1"',
-        f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=11 comment="VPN-MANAGER-WAN-FALLBACK-2"',
+        f'/ip route add dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30 comment="VPN-MANAGER-WAN-FALLBACK-1"',
+        f'/ip route add dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30 comment="VPN-MANAGER-WAN-FALLBACK-2"',
     ]
 
 
@@ -5921,7 +5932,7 @@ class App(QMainWindow):
         if dlg.exec()==QDialog.DialogCode.Accepted: self.apply_all()
 
     def ensure_vpn_failover_routes(self,r,f):
-        """Install recursive WG health checks and WAN backup routes without touching foreign routes."""
+        """Reconcile the manager-owned recursive WG and WAN failover routes safely."""
         table=f["route_table"]; wg=f["wg_interface"]
         if r.exec(f'/routing table print count-only where name={ros_q(table)}').strip()!="1":
             raise RuntimeError(f"Routing table {table} отсутствует. Сначала выполни шаг создания policy routing.")
@@ -5932,6 +5943,8 @@ class App(QMainWindow):
         rows=parse_terse(r.exec(f'/ip route print terse where routing-table={ros_q(table)}'))
         defaults=[x for x in rows if x["f"].get("dst-address")=="0.0.0.0/0"]
         by_comment={name:[x for x in rows if x["f"].get("comment")==name] for name in required}
+        if any(len(by_comment[name])>1 for name in required):
+            raise RuntimeError("В VPN-таблице обнаружены дубли управляемых failover-маршрутов. Автоматическое исправление остановлено.")
         legacy_candidate=find_legacy_managed_vpn_default(rows)
         if legacy_candidate and legacy_candidate.get("gateway") != wg:
             raise RuntimeError(
@@ -5939,25 +5952,49 @@ class App(QMainWindow):
                 f'{legacy_candidate.get("gateway")}, а в настройках выбран {wg}. '
                 'Выбери существующий интерфейс; сторонние маршруты не изменены.'
             )
-        legacy=(bool(legacy_candidate and legacy_candidate.get("gateway")==wg)
-                and not any(by_comment[name] for name in required if name != "VPN-MANAGER-DEFAULT"))
-        complete=(len(defaults)==4 and all(len(by_comment[name])==1 for name in required))
+        legacy=bool(legacy_candidate and legacy_candidate.get("gateway")==wg)
+        if legacy and by_comment["VPN-MANAGER-DEFAULT"]:
+            raise RuntimeError("Найдены одновременно старый и новый основные VPN-маршруты. Устрани дубликат вручную; сторонние маршруты не изменены.")
         managed_route_entries=[x for name in required for x in by_comment[name]]
         if has_unrecognized_vpn_default_routes(defaults,managed_route_entries,legacy):
-            raise RuntimeError("В VPN-таблице уже есть сторонние default routes. Мастер не перезаписывает их.")
-        if not defaults and not managed_route_entries:
-            for command in vpn_failover_route_cmds(f):
-                self.cmd(r,command)
-        elif legacy:
-            commands=vpn_failover_route_cmds(f)
-            self.cmd(r,commands[0]); self.cmd(r,commands[1])
-            legacy_comment=defaults[0]["f"].get("comment")
-            self.cmd(r,f'/ip route set [find where comment={ros_q(legacy_comment)}] comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@{table} check-gateway=ping distance=1 target-scope=11')
-            for command in commands[3:]:
-                self.cmd(r,command)
-        elif not complete:
-            raise RuntimeError("Найдена неполная или конфликтующая конфигурация VPN failover routes. Автоматическое исправление остановлено; проверь комментарии VPN-MANAGER-WG-PROBE/DEFAULT/WAN-FALLBACK.")
-        # Verify exact route objects and ensure at least one path (WG or WAN backup) is active.
+            raise RuntimeError("В VPN-таблице есть default route без метки VPN Manager. Мастер не перезаписывает сторонние маршруты.")
+
+        commands=vpn_failover_route_cmds(f)
+        command_by_comment={
+            "VPN-MANAGER-WG-PROBE-1":commands[0],
+            "VPN-MANAGER-WG-PROBE-2":commands[1],
+            "VPN-MANAGER-DEFAULT":commands[2],
+            "VPN-MANAGER-DEFAULT-2":commands[3],
+            "VPN-MANAGER-WAN-FALLBACK-1":commands[4],
+            "VPN-MANAGER-WAN-FALLBACK-2":commands[5],
+        }
+        if legacy:
+            # Convert the old direct WG default in place. Do not delete it or create a
+            # second default; this preserves the working path throughout migration.
+            self.cmd(r,
+                f'/ip route set [find where comment={ros_q("FuryNet default route")}] '
+                f'comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@{table} '
+                'check-gateway=ping distance=1 target-scope=11'
+            )
+            by_comment["VPN-MANAGER-DEFAULT"]=[legacy_candidate]
+        for name in required:
+            existing=by_comment[name]
+            if not existing:
+                self.cmd(r,command_by_comment[name])
+                continue
+            # Normalize known manager-owned entries in place. This repairs
+            # previous WAN fallback routes whose target-scope=11 could not
+            # resolve through a normal main-table default route (scope=30).
+            fields={
+                "VPN-MANAGER-WG-PROBE-1":f'dst-address=1.1.1.1/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10',
+                "VPN-MANAGER-WG-PROBE-2":f'dst-address=8.8.8.8/32 gateway={ros_q(wg)} routing-table={ros_q(table)} scope=10',
+                "VPN-MANAGER-DEFAULT":f'dst-address=0.0.0.0/0 gateway=1.1.1.1@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
+                "VPN-MANAGER-DEFAULT-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8@{table} routing-table={ros_q(table)} check-gateway=ping distance=1 target-scope=11',
+                "VPN-MANAGER-WAN-FALLBACK-1":f'dst-address=0.0.0.0/0 gateway=1.1.1.1@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30',
+                "VPN-MANAGER-WAN-FALLBACK-2":f'dst-address=0.0.0.0/0 gateway=8.8.8.8@main routing-table={ros_q(table)} check-gateway=ping distance=2 target-scope=30',
+            }[name]
+            self.cmd(r,f'/ip route set [find where comment={ros_q(name)}] {fields}')
+
         verified=parse_terse(r.exec(f'/ip route print terse where routing-table={ros_q(table)}'))
         verified_by_comment={name:[x for x in verified if x["f"].get("comment")==name] for name in required}
         if any(len(verified_by_comment[name])!=1 for name in required):
@@ -5967,12 +6004,19 @@ class App(QMainWindow):
             "VPN-MANAGER-WG-PROBE-2":{"dst-address":"8.8.8.8/32","gateway":wg,"scope":"10"},
             "VPN-MANAGER-DEFAULT":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"1","target-scope":"11","check-gateway":"ping"},
             "VPN-MANAGER-DEFAULT-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"1","target-scope":"11","check-gateway":"ping"},
-            "VPN-MANAGER-WAN-FALLBACK-1":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"2","target-scope":"11","check-gateway":"ping"},
-            "VPN-MANAGER-WAN-FALLBACK-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"2","target-scope":"11","check-gateway":"ping"},
+            "VPN-MANAGER-WAN-FALLBACK-1":{"dst-address":"0.0.0.0/0","gateway":"1.1.1.1","distance":"2","target-scope":"30","check-gateway":"ping"},
+            "VPN-MANAGER-WAN-FALLBACK-2":{"dst-address":"0.0.0.0/0","gateway":"8.8.8.8","distance":"2","target-scope":"30","check-gateway":"ping"},
         }
         for name,expected in expected_routes.items():
             actual=verified_by_comment[name][0]["f"]
-            mismatch=[f"{key}: expected {value}, got {actual.get(key,'<missing>')}" for key,value in expected.items() if actual.get(key)!=value]
+            mismatch=[]
+            for key,value in expected.items():
+                actual_value=actual.get(key)
+                if key=="gateway" and name in backup_comments:
+                    if actual_value not in {value,value+"@main"}:
+                        mismatch.append(f"{key}: expected {value}[@main], got {actual_value or '<missing>'}")
+                elif actual_value!=value:
+                    mismatch.append(f"{key}: expected {value}, got {actual_value or '<missing>'}")
             if mismatch: raise RuntimeError("Failover route "+name+" has unexpected parameters: "+"; ".join(mismatch))
             immediate=actual.get("immediate-gw","")
             if name in primary_comments and immediate not in (wg, wg+"%"+wg) and not immediate.endswith("%"+wg):

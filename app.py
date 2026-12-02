@@ -328,6 +328,18 @@ def nice_ceil(v):
     return 10 * exp
 
 
+def is_legacy_managed_vpn_default(rows, wg_interface):
+    """Recognize the app's previous single-route VPN setup without accepting foreign defaults."""
+    defaults = [row for row in rows if row["f"].get("dst-address") == "0.0.0.0/0"]
+    if len(defaults) != 1:
+        return False
+    route = defaults[0]["f"]
+    return (
+        route.get("comment") in {"VPN-MANAGER-DEFAULT", "FuryNet default route"}
+        and route.get("gateway") == wg_interface
+    )
+
+
 def parse_terse(text):
     """Разбор вывода RouterOS `print terse`: список {'flags': set, 'f': dict}."""
     items = []
@@ -5433,8 +5445,8 @@ class App(QMainWindow):
         rows=parse_terse(r.exec(f'/ip route print terse where routing-table={ros_q(table)}'))
         defaults=[x for x in rows if x["f"].get("dst-address")=="0.0.0.0/0"]
         by_comment={name:[x for x in rows if x["f"].get("comment")==name] for name in required}
-        legacy=(len(defaults)==1 and defaults[0]["f"].get("comment")=="VPN-MANAGER-DEFAULT"
-                and defaults[0]["f"].get("gateway")==wg and not any(by_comment[name] for name in required if name!="VPN-MANAGER-DEFAULT"))
+        legacy=(is_legacy_managed_vpn_default(rows,wg)
+                and not any(by_comment[name] for name in required if name != "VPN-MANAGER-DEFAULT"))
         complete=(len(defaults)==4 and all(len(by_comment[name])==1 for name in required))
         if not any(by_comment[name] for name in required):
             if defaults:
@@ -5444,7 +5456,8 @@ class App(QMainWindow):
         elif legacy:
             commands=vpn_failover_route_cmds(f)
             self.cmd(r,commands[0]); self.cmd(r,commands[1])
-            self.cmd(r,f'/ip route set [find where comment="VPN-MANAGER-DEFAULT"] gateway=1.1.1.1@{table} check-gateway=ping distance=1 target-scope=11')
+            legacy_comment=defaults[0]["f"].get("comment")
+            self.cmd(r,f'/ip route set [find where comment={ros_q(legacy_comment)}] comment="VPN-MANAGER-DEFAULT" gateway=1.1.1.1@{table} check-gateway=ping distance=1 target-scope=11')
             for command in commands[3:]:
                 self.cmd(r,command)
         elif not complete:
@@ -5982,7 +5995,7 @@ class App(QMainWindow):
                     route_count_pre=r.exec(f'/ip route print count-only where dst-address=0.0.0.0/0 and routing-table={ros_q(table)}').strip()
                     route_pre=r.exec(f'/ip route print terse where dst-address=0.0.0.0/0 and routing-table={ros_q(table)}')
                     route_rows_pre=parse_terse(route_pre)
-                    legacy_route=(route_count_pre=="1" and route_rows_pre and route_rows_pre[0]["f"].get("comment")=="VPN-MANAGER-DEFAULT" and route_rows_pre[0]["f"].get("gateway")==wg)
+                    legacy_route=(route_count_pre=="1" and is_legacy_managed_vpn_default(route_rows_pre,wg))
                     managed_comments={"VPN-MANAGER-DEFAULT","VPN-MANAGER-DEFAULT-2","VPN-MANAGER-WAN-FALLBACK-1","VPN-MANAGER-WAN-FALLBACK-2"}
                     complete_routes=(route_count_pre=="4" and all(sum(1 for x in route_rows_pre if x["f"].get("comment")==comment)==1 for comment in managed_comments))
                     if route_count_pre not in ("0","1","4") or (route_count_pre=="1" and not legacy_route) or (route_count_pre=="4" and not complete_routes): raise RuntimeError("В VPN-таблице найдены конфликтующие или неполные default routes. Ничего не изменено.")

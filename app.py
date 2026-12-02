@@ -328,16 +328,24 @@ def nice_ceil(v):
     return 10 * exp
 
 
-def is_legacy_managed_vpn_default(rows, wg_interface):
-    """Recognize the app's previous single-route VPN setup without accepting foreign defaults."""
+def find_legacy_managed_vpn_default(rows):
+    """Return the app's previous single-route VPN default, without assuming its interface name."""
     defaults = [row for row in rows if row["f"].get("dst-address") == "0.0.0.0/0"]
     if len(defaults) != 1:
-        return False
+        return None
     route = defaults[0]["f"]
-    return (
-        route.get("comment") in {"VPN-MANAGER-DEFAULT", "FuryNet default route"}
-        and route.get("gateway") == wg_interface
-    )
+    if route.get("comment") not in {"VPN-MANAGER-DEFAULT", "FuryNet default route"}:
+        return None
+    gateway = route.get("gateway", "")
+    if not gateway or "@" in gateway:
+        return None
+    return route
+
+
+def is_legacy_managed_vpn_default(rows, wg_interface):
+    """Recognize the legacy managed route only when it uses the selected WireGuard interface."""
+    route = find_legacy_managed_vpn_default(rows)
+    return bool(route and route.get("gateway") == wg_interface)
 
 
 def parse_terse(text):
@@ -5450,7 +5458,14 @@ class App(QMainWindow):
         rows=parse_terse(r.exec(f'/ip route print terse where routing-table={ros_q(table)}'))
         defaults=[x for x in rows if x["f"].get("dst-address")=="0.0.0.0/0"]
         by_comment={name:[x for x in rows if x["f"].get("comment")==name] for name in required}
-        legacy=(is_legacy_managed_vpn_default(rows,wg)
+        legacy_candidate=find_legacy_managed_vpn_default(rows)
+        if legacy_candidate and legacy_candidate.get("gateway") != wg:
+            raise RuntimeError(
+                f'Существующий управляемый VPN-маршрут использует WireGuard-интерфейс '
+                f'{legacy_candidate.get("gateway")}, а в настройках выбран {wg}. '
+                'Выбери существующий интерфейс; сторонние маршруты не изменены.'
+            )
+        legacy=(bool(legacy_candidate and legacy_candidate.get("gateway")==wg)
                 and not any(by_comment[name] for name in required if name != "VPN-MANAGER-DEFAULT"))
         complete=(len(defaults)==4 and all(len(by_comment[name])==1 for name in required))
         if not any(by_comment[name] for name in required):
@@ -6000,7 +6015,14 @@ class App(QMainWindow):
                     route_count_pre=r.exec(f'/ip route print count-only where dst-address=0.0.0.0/0 and routing-table={ros_q(table)}').strip()
                     route_pre=r.exec(f'/ip route print terse where dst-address=0.0.0.0/0 and routing-table={ros_q(table)}')
                     route_rows_pre=parse_terse(route_pre)
-                    legacy_route=(route_count_pre=="1" and is_legacy_managed_vpn_default(route_rows_pre,wg))
+                    legacy_candidate=find_legacy_managed_vpn_default(route_rows_pre) if route_count_pre=="1" else None
+                    if legacy_candidate and legacy_candidate.get("gateway") != wg:
+                        raise RuntimeError(
+                            f'Существующий управляемый VPN-маршрут использует WireGuard-интерфейс '
+                            f'{legacy_candidate.get("gateway")}, а в мастере выбран {wg}. '
+                            'Выбери существующий интерфейс или проверь профиль WireGuard; маршрут не изменён.'
+                        )
+                    legacy_route=bool(legacy_candidate and legacy_candidate.get("gateway")==wg)
                     managed_comments={"VPN-MANAGER-DEFAULT","VPN-MANAGER-DEFAULT-2","VPN-MANAGER-WAN-FALLBACK-1","VPN-MANAGER-WAN-FALLBACK-2"}
                     complete_routes=(route_count_pre=="4" and all(sum(1 for x in route_rows_pre if x["f"].get("comment")==comment)==1 for comment in managed_comments))
                     if route_count_pre not in ("0","1","4") or (route_count_pre=="1" and not legacy_route) or (route_count_pre=="4" and not complete_routes): raise RuntimeError("В VPN-таблице найдены конфликтующие или неполные default routes. Ничего не изменено.")

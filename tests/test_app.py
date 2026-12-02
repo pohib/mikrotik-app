@@ -35,6 +35,32 @@ def test_parse_terse_preserves_flags_and_fields():
     assert parsed[0]["f"]["mtu"] == "1500"
 
 
+def test_legacy_furynet_default_route_is_recognized_as_managed():
+    rows = manager.parse_terse(
+        '0 As comment="FuryNet default route" dst-address=0.0.0.0/0 '
+        'routing-table=vpn gateway=furynet-wg distance=1'
+    )
+    assert manager.is_legacy_managed_vpn_default(rows, "furynet-wg")
+
+
+def test_foreign_or_ambiguous_vpn_default_routes_are_not_recognized_as_legacy():
+    foreign = manager.parse_terse(
+        '0 As comment="manual route" dst-address=0.0.0.0/0 '
+        'routing-table=vpn gateway=furynet-wg distance=1'
+    )
+    wrong_gateway = manager.parse_terse(
+        '0 As comment="FuryNet default route" dst-address=0.0.0.0/0 '
+        'routing-table=vpn gateway=ether1 distance=1'
+    )
+    multiple = manager.parse_terse(
+        '0 As comment="FuryNet default route" dst-address=0.0.0.0/0 gateway=furynet-wg\n'
+        '1 As comment="manual route" dst-address=0.0.0.0/0 gateway=ether1'
+    )
+    assert not manager.is_legacy_managed_vpn_default(foreign, "furynet-wg")
+    assert not manager.is_legacy_managed_vpn_default(wrong_gateway, "furynet-wg")
+    assert not manager.is_legacy_managed_vpn_default(multiple, "furynet-wg")
+
+
 def test_ip_scan_parser_extracts_ip_mac_latency_and_name():
     rows = manager.App.parse_ip_scan(None, "192.0.2.15 AA:BB:CC:DD:EE:FF 1.4ms laptop\ninvalid row")
     assert rows == [{

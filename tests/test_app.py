@@ -555,12 +555,17 @@ def test_prepare_router_uses_custom_wizard_profile_for_all_policy_rules():
                 return ""
             raise AssertionError(f"Unexpected RouterOS read command: {command}")
 
+    class FakeQueue:
+        def put(self, item):
+            pass
+
     class FakeManager:
         settings = profile
 
         def __init__(self):
             self.commands = []
             self.route_profiles = []
+            self.q = FakeQueue()
 
         def cmd(self, router, command):
             self.commands.append(command)

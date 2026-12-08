@@ -6683,7 +6683,6 @@ class App(QMainWindow):
                     tc=r.exec(f'/routing table print count-only where name={ros_q(table)}').strip()
                     if tc=="0": self.cmd(r,f'/routing table add name={ros_q(table)} fib')
                     elif tc!="1": raise RuntimeError(f"Найдено таблиц {tc}; ожидается одна.")
-                    self.ensure_vpn_routes(r,f)
                     self.prepare_router(r)
                     verified=parse_terse(r.exec(f'/ip route print terse where dst-address=0.0.0.0/0 and routing-table={ros_q(table)}'))
                     primary_active=any("A" in x["flags"] and x["f"].get("comment")=="VPN-MANAGER-WG-DEFAULT" for x in verified)

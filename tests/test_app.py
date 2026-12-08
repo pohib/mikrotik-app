@@ -528,3 +528,58 @@ def test_whatsapp_preset_contains_service_domains_and_all_published_ipv4_entries
     assert "163.70.159.60/31" in addresses
     assert "3.33.221.48/32" in addresses
 
+def test_prepare_router_uses_custom_wizard_profile_for_all_policy_rules():
+    profile = {
+        "route_table": "selected_traffic",
+        "address_list": "proxy_destinations",
+        "lan_interface": "bridge-home",
+        "lan_subnet": "10.44.0.0/24",
+        "lan_dns": "10.44.0.1",
+        "wg_interface": "wg-egress",
+        "wan_interface": "ether1",
+    }
+
+    class FakeRouter:
+        def exec(self, command, timeout=None):
+            if command == "/ip dns print":
+                return "allow-remote-requests: yes"
+            if "dhcp-server print count-only" in command:
+                return "0"
+            if "firewall filter print detail" in command:
+                return ""
+            if "firewall mangle print detail" in command:
+                return ""
+            if "firewall nat print terse" in command:
+                return ""
+            if "firewall nat print detail" in command:
+                return ""
+            raise AssertionError(f"Unexpected RouterOS read command: {command}")
+
+    class FakeManager:
+        settings = profile
+
+        def __init__(self):
+            self.commands = []
+            self.route_profiles = []
+
+        def cmd(self, router, command):
+            self.commands.append(command)
+
+        def ensure_vpn_routes(self, router, selected_profile):
+            self.route_profiles.append(dict(selected_profile))
+            return {"primary": True, "backup": True, "wan_gateway": "192.0.2.1%ether1"}
+
+    fake_manager = FakeManager()
+    manager.App.prepare_router(fake_manager, FakeRouter())
+
+    assert fake_manager.route_profiles == [profile]
+    joined = "\\n".join(fake_manager.commands)
+    assert "new-routing-mark=selected_traffic" in joined
+    assert "dst-address-list=proxy_destinations" in joined
+    assert "in-interface=bridge-home" in joined
+    assert "src-address=10.44.0.0/24" in joined
+    assert "out-interface=wg-egress" in joined
+    assert "out-interface=ether1" in joined
+    assert "routing-table=vpn" not in joined
+    assert "vpn_domains" not in joined
+\n

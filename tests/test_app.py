@@ -573,7 +573,7 @@ def test_prepare_router_uses_custom_wizard_profile_for_all_policy_rules():
     manager.App.prepare_router(fake_manager, FakeRouter())
 
     assert fake_manager.route_profiles == [profile]
-    joined = "\\n".join(fake_manager.commands)
+    joined = "\n".join(fake_manager.commands)
     assert "new-routing-mark=selected_traffic" in joined
     assert "dst-address-list=proxy_destinations" in joined
     assert "in-interface=bridge-home" in joined
@@ -582,4 +582,3 @@ def test_prepare_router_uses_custom_wizard_profile_for_all_policy_rules():
     assert "out-interface=ether1" in joined
     assert "routing-table=vpn" not in joined
     assert "vpn_domains" not in joined
-\n

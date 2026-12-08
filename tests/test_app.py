@@ -276,6 +276,39 @@ def test_vpn_route_commands_use_direct_wireguard_and_wan_gateways_without_recurs
     assert "PROBE" not in "".join(commands)
 
 
+
+def test_split_tunnel_commands_use_custom_wizard_names_end_to_end():
+    profile = {
+        "route_table": "selected_traffic",
+        "address_list": "proxy_destinations",
+        "lan_interface": "bridge-home",
+        "lan_subnet": "10.44.0.0/24",
+        "wg_interface": "wg-egress",
+        "wan_interface": "ether1",
+    }
+
+    mangle = manager.mangle_cmd(profile)
+    nat = manager.nat_cmd(profile)
+    wan_nat = manager.wan_nat_cmd(profile)
+    routes = manager.vpn_route_cmds(profile, "192.0.2.1%ether1")
+    domain = manager.target_cmd(profile, "example.org", "Домен")
+    cidr = manager.target_cmd(profile, "203.0.113.0/24", "IPv4-сеть")
+
+    assert "new-routing-mark=selected_traffic" in mangle
+    assert "dst-address-list=proxy_destinations" in mangle
+    assert "in-interface=bridge-home" in mangle
+    assert "src-address=10.44.0.0/24" in mangle
+    assert 'routing-table="selected_traffic"' in routes[0]
+    assert 'gateway="wg-egress"' in routes[0]
+    assert 'routing-table="selected_traffic"' in routes[1]
+    assert 'gateway="192.0.2.1%ether1"' in routes[1]
+    assert "out-interface=wg-egress" in nat
+    assert "out-interface=ether1" in wan_nat
+    assert 'address-list="proxy_destinations"' in domain
+    assert 'list="proxy_destinations"' in cidr
+    assert "vpn_domains" not in mangle + domain + cidr
+    assert "routing-table=vpn" not in " ".join(routes)
+
 def test_direct_wan_gateway_is_pinned_to_the_resolved_wan_interface():
     rows = manager.parse_terse(
         "0 As dst-address=0.0.0.0/0 routing-table=main gateway=192.168.1.1 "
@@ -308,23 +341,23 @@ def test_legacy_recursive_route_comments_are_recognized_for_migration():
 
 def test_route_reconciler_migrates_recursive_defaults_to_direct_routes_and_removes_probes():
     initial = (
-        '0 Is comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1@vpn check-gateway=ping distance=1\n'
-        '1 Is comment=VPN-MANAGER-DEFAULT-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8@vpn check-gateway=ping distance=1\n'
-        '2 As comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=vpn gateway=1.1.1.1@main check-gateway=ping distance=2\n'
-        '3 As comment=VPN-MANAGER-WAN-FALLBACK-2 dst-address=0.0.0.0/0 routing-table=vpn gateway=8.8.8.8@main check-gateway=ping distance=2\n'
-        '4 As comment=VPN-MANAGER-WG-PROBE-1 dst-address=1.1.1.1/32 routing-table=vpn gateway=furynet-wg scope=10\n'
-        '5 As comment=VPN-MANAGER-WG-PROBE-2 dst-address=8.8.8.8/32 routing-table=vpn gateway=furynet-wg scope=10'
+        '0 Is comment=VPN-MANAGER-DEFAULT dst-address=0.0.0.0/0 routing-table=selected_traffic gateway=1.1.1.1@vpn check-gateway=ping distance=1\n'
+        '1 Is comment=VPN-MANAGER-DEFAULT-2 dst-address=0.0.0.0/0 routing-table=selected_traffic gateway=8.8.8.8@vpn check-gateway=ping distance=1\n'
+        '2 As comment=VPN-MANAGER-WAN-FALLBACK-1 dst-address=0.0.0.0/0 routing-table=selected_traffic gateway=1.1.1.1@main check-gateway=ping distance=2\n'
+        '3 As comment=VPN-MANAGER-WAN-FALLBACK-2 dst-address=0.0.0.0/0 routing-table=selected_traffic gateway=8.8.8.8@main check-gateway=ping distance=2\n'
+        '4 As comment=VPN-MANAGER-WG-PROBE-1 dst-address=1.1.1.1/32 routing-table=selected_traffic gateway=wg-egress scope=10\n'
+        '5 As comment=VPN-MANAGER-WG-PROBE-2 dst-address=8.8.8.8/32 routing-table=selected_traffic gateway=wg-egress scope=10'
     )
     verified = (
-        '0 As comment=VPN-MANAGER-WG-DEFAULT dst-address=0.0.0.0/0 routing-table=vpn gateway=furynet-wg immediate-gw=furynet-wg distance=1\n'
-        '1 As comment=VPN-MANAGER-WAN-FALLBACK dst-address=0.0.0.0/0 routing-table=vpn gateway=192.168.1.1%WAN immediate-gw=192.168.1.1%WAN check-gateway=ping distance=2'
+        '0 As comment=VPN-MANAGER-WG-DEFAULT dst-address=0.0.0.0/0 routing-table=selected_traffic gateway=wg-egress immediate-gw=wg-egress distance=1\n'
+        '1 As comment=VPN-MANAGER-WAN-FALLBACK dst-address=0.0.0.0/0 routing-table=selected_traffic gateway=192.0.2.1%ether1 immediate-gw=192.0.2.1%ether1 check-gateway=ping distance=2'
     )
 
     class FakeRouter:
         def __init__(self):
             self.responses = iter((
                 "1",
-                '0 As dst-address=0.0.0.0/0 routing-table=main gateway=192.168.1.1 immediate-gw=192.168.1.1%WAN',
+                '0 As dst-address=0.0.0.0/0 routing-table=main gateway=192.0.2.1 immediate-gw=192.0.2.1%ether1',
                 initial,
                 verified,
             ))
@@ -343,10 +376,10 @@ def test_route_reconciler_migrates_recursive_defaults_to_direct_routes_and_remov
     result = manager.App.ensure_vpn_routes(
         fake_manager,
         FakeRouter(),
-        {"route_table": "vpn", "wg_interface": "furynet-wg", "wan_interface": "WAN"},
+        {"route_table": "selected_traffic", "wg_interface": "wg-egress", "wan_interface": "ether1"},
     )
 
-    assert result == {"primary": True, "backup": True, "wan_gateway": "192.168.1.1%WAN"}
+    assert result == {"primary": True, "backup": True, "wan_gateway": "192.0.2.1%ether1"}
     joined = "\n".join(fake_manager.commands)
     assert "gateway=1.1.1.1@vpn" not in joined
     assert "gateway=8.8.8.8@vpn" not in joined

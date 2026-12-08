@@ -706,10 +706,11 @@ VPN_PROBE_COMMENTS = {"VPN-MANAGER-WG-PROBE-1", "VPN-MANAGER-WG-PROBE-2"}
 
 def has_unrecognized_vpn_default_routes(defaults, managed_route_entries=(), legacy=False):
     """Return True when a VPN default is not owned by this manager."""
+    managed_comments = VPN_ROUTE_COMMENTS - {"FuryNet default route"}
     known = {row["f"].get("comment") for row in managed_route_entries}
     if legacy:
-        known.add("FuryNet default route")
-    return any(row["f"].get("comment") not in known | VPN_ROUTE_COMMENTS for row in defaults)
+        managed_comments = managed_comments | {"FuryNet default route"}
+    return any(row["f"].get("comment") not in known | managed_comments for row in defaults)
 
 
 def direct_wan_gateway_from_main(rows, wan_interface):
@@ -723,7 +724,9 @@ def direct_wan_gateway_from_main(rows, wan_interface):
     fields = active[0]["f"]
     gateway = str(fields.get("gateway", "")).strip()
     immediate = str(fields.get("immediate-gw", "")).strip()
-    if not gateway or "," in gateway:
+    if "," in gateway:
+        raise RuntimeError("Для прямого WAN fallback нужен ровно один активный main default route без ECMP.")
+    if not gateway:
         raise RuntimeError("Не удалось однозначно определить WAN next-hop из main default route.")
     if "%" in gateway:
         if gateway.rsplit("%", 1)[-1] != wan_interface:
@@ -6017,7 +6020,8 @@ class App(QMainWindow):
 
         rows=parse_terse(r.exec(f'/ip route print terse where routing-table={ros_q(table)}'))
         defaults=[x for x in rows if x["f"].get("dst-address")=="0.0.0.0/0"]
-        if has_unrecognized_vpn_default_routes(defaults):
+        legacy_owned=is_legacy_managed_vpn_default(rows,wg)
+        if has_unrecognized_vpn_default_routes(defaults,legacy=legacy_owned):
             raise RuntimeError("В VPN-таблице есть default route без метки VPN Manager. Сторонние маршруты не изменены.")
 
         managed_by_comment={name:[x for x in rows if x["f"].get("comment")==name] for name in VPN_ROUTE_COMMENTS | VPN_PROBE_COMMENTS}
@@ -6613,7 +6617,8 @@ class App(QMainWindow):
                     route_pre=r.exec(f'/ip route print terse where routing-table={ros_q(table)}')
                     route_rows_pre=parse_terse(route_pre)
                     default_rows_pre=[x for x in route_rows_pre if x["f"].get("dst-address")=="0.0.0.0/0"]
-                    if has_unrecognized_vpn_default_routes(default_rows_pre):
+                    legacy_pre=is_legacy_managed_vpn_default(route_rows_pre,wg)
+                    if has_unrecognized_vpn_default_routes(default_rows_pre,legacy=legacy_pre):
                         raise RuntimeError("В VPN-таблице найдены сторонние default routes. Сначала проверь их вручную; ничего не изменено.")
                     if any(sum(1 for x in route_rows_pre if x["f"].get("comment")==name)>1 for name in VPN_ROUTE_COMMENTS | VPN_PROBE_COMMENTS):
                         raise RuntimeError("В VPN-таблице найдены дубли управляемых маршрутов. Ничего не изменено.")

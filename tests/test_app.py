@@ -265,9 +265,9 @@ def test_vpn_route_commands_use_direct_wireguard_and_wan_gateways_without_recurs
         "wg_interface": "furynet-wg",
     }, "192.168.1.1%WAN")
     assert len(commands) == 2
-    assert "gateway=furynet-wg" in commands[0]
+    assert 'gateway="furynet-wg"' in commands[0]
     assert 'comment="VPN-MANAGER-WG-DEFAULT"' in commands[0]
-    assert "gateway=192.168.1.1%WAN" in commands[1]
+    assert 'gateway="192.168.1.1%WAN"' in commands[1]
     assert 'comment="VPN-MANAGER-WAN-FALLBACK"' in commands[1]
     assert "@vpn" not in "".join(commands)
     assert "@main" not in "".join(commands)

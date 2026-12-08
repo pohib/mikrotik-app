@@ -304,7 +304,7 @@ def test_split_tunnel_commands_use_custom_wizard_names_end_to_end():
     assert 'gateway="192.0.2.1%ether1"' in routes[1]
     assert "out-interface=wg-egress" in nat
     assert "out-interface=ether1" in wan_nat
-    assert 'address-list="proxy_destinations"' in domain
+    assert "address-list=proxy_destinations" in domain
     assert 'list="proxy_destinations"' in cidr
     assert "vpn_domains" not in mangle + domain + cidr
     assert "routing-table=vpn" not in " ".join(routes)

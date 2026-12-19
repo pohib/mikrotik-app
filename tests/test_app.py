@@ -684,3 +684,39 @@ def test_routeros_active_route_requires_active_wireguard_gateway():
     assert manager.routeros_active_route_uses_interface(active, "furynet-wg")
     assert not manager.routeros_active_route_uses_interface(inactive, "furynet-wg")
     assert not manager.routeros_active_route_uses_interface(wan, "furynet-wg")
+
+
+def test_routeros_wan_nat_accepts_masquerade_and_static_src_nat_on_wan_ip():
+    masquerade = (
+        '0 chain=srcnat action=masquerade src-address=192.168.0.0/24 '
+        'out-interface=WAN'
+    )
+    static_nat = (
+        '0 chain=srcnat action=src-nat to-addresses=192.168.1.2 '
+        'src-address=192.168.0.0/24 out-interface=WAN'
+    )
+    wan_addresses = ["192.168.1.2/24"]
+    assert manager.routeros_wan_nat_mode(
+        masquerade, wan_addresses, "192.168.0.0/24", "WAN"
+    ) == "masquerade"
+    assert manager.routeros_wan_nat_mode(
+        static_nat, wan_addresses, "192.168.0.0/24", "WAN"
+    ) == "src-nat"
+    assert manager.routeros_wan_nat_mode(
+        static_nat, ["192.168.1.3/24"], "192.168.0.0/24", "WAN"
+    ) is None
+
+
+def test_routeros_general_wan_input_drop_protects_dns_without_explicit_allow():
+    firewall = (
+        '0 chain=input action=accept connection-state=established,related '
+        'in-interface-list=WAN\\n'
+        '1 chain=input action=drop in-interface-list=WAN'
+    )
+    explicit_dns_allow = (
+        firewall + '\\n2 chain=input action=accept protocol=udp dst-port=53 '
+        'in-interface-list=WAN'
+    )
+    assert manager.routeros_wan_input_drop(firewall, "WAN")
+    assert not manager.routeros_wan_dns_accept(firewall, "WAN", "udp")
+    assert manager.routeros_wan_dns_accept(explicit_dns_allow, "WAN", "udp")

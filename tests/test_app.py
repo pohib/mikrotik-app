@@ -758,3 +758,13 @@ def test_routeros_ping_received_parses_success_and_total_loss():
     assert manager.routeros_ping_received('sent=3 received=2 packet-loss=33%') == 2
     assert manager.routeros_ping_received('sent=3 received=0 packet-loss=100%') == 0
     assert manager.routeros_ping_received('packet-loss=50%') == 1
+
+
+def test_routeros_connection_reply_seen_from_conntrack_flags():
+    assert manager.routeros_connection_reply_seen(
+        "0 S C protocol=tcp src-address=192.0.2.2 dst-address=142.251.155.4 dst-port=443"
+    ) is True
+    assert manager.routeros_connection_reply_seen(
+        "0 C protocol=tcp src-address=192.0.2.2 dst-address=142.251.155.4 dst-port=443"
+    ) is False
+    assert manager.routeros_connection_reply_seen("no entries") is None

@@ -503,6 +503,47 @@ def ros_q(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def reconcile_wireguard_address(router, interface, new_address, previous_address="", mode="replace"):
+    """Apply a profile address without touching unrelated addresses on the interface."""
+    parsed_new = ipaddress.ip_interface(new_address)
+    if parsed_new.version != 4:
+        raise ValueError("Для текущей конфигурации WireGuard поддерживается только IPv4 Address.")
+    family = "/ip address"
+    q = ros_q
+    if mode not in ("replace", "add"):
+        raise ValueError("Неизвестный режим управления адресом WireGuard.")
+
+    # Remove only the previous profile address explicitly remembered by this app.
+    # Unmarked addresses are otherwise treated as third-party configuration.
+    if mode == "replace" and previous_address:
+        try:
+            parsed_previous = ipaddress.ip_interface(previous_address)
+        except ValueError:
+            parsed_previous = None
+        if parsed_previous and parsed_previous.version == 4 and str(parsed_previous) != str(parsed_new):
+            old_count = router.exec(
+                f"{family} print count-only where interface={q(interface)} and address={q(str(parsed_previous))}"
+            ).strip()
+            if old_count not in ("0", "1"):
+                raise RuntimeError("Предыдущий адрес профиля найден несколько раз; автоматическая замена остановлена.")
+            if old_count == "1":
+                router.exec(
+                    f"{family} remove [find where interface={q(interface)} and address={q(str(parsed_previous))}]",
+                    10,
+                )
+
+    new_count = router.exec(
+        f"{family} print count-only where interface={q(interface)} and address={q(str(parsed_new))}"
+    ).strip()
+    if new_count not in ("0", "1"):
+        raise RuntimeError("Новый адрес WireGuard найден несколько раз; проверь конфигурацию интерфейса.")
+    if new_count == "0":
+        router.exec(
+            f"{family} add address={q(str(parsed_new))} interface={q(interface)} comment={q('VPN-MANAGER:WireGuard address')}",
+            10,
+        )
+
+
 def fingerprint(key) -> str:
     digest = hashlib.sha256(key.asbytes()).digest()
     return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
@@ -2831,6 +2872,11 @@ class App(QMainWindow):
             e=QLineEdit("" if key in ("wg_private_key","wg_preshared_key") else self.settings.get(key,""))
             if key in ("wg_private_key","wg_preshared_key"): e.setEchoMode(QLineEdit.EchoMode.Password); e.setPlaceholderText("Секрет не сохраняется на диск")
             self.wg_inputs[key]=e; wgform.addRow(label,e)
+        self.wg_address_mode=QComboBox()
+        self.wg_address_mode.addItem("Заменить адрес предыдущего профиля", "replace")
+        self.wg_address_mode.addItem("Добавить адрес отдельно, сохранив старые", "add")
+        self.wg_address_mode.setToolTip("Режим влияет только на IPv4 Address интерфейса. Peer и ключ обновляются как единый активный профиль.")
+        wgform.addRow("Обработка Address", self.wg_address_mode)
         wg.layout().addLayout(wgform)
         wgbuttons=QHBoxLayout()
         imp=QPushButton("Импортировать .conf"); imp.clicked.connect(self.import_wireguard_conf)
@@ -2863,7 +2909,7 @@ class App(QMainWindow):
         dohrow.addWidget(apply_doh); dohrow.addWidget(check_doh); doh.layout().addLayout(dohrow)
         doh_note=QLabel("Bootstrap DNS используется только для первоначального разрешения доменного имени DoH endpoint. После включения DoH RouterOS отправляет обычные DNS-запросы через выбранный HTTPS-сервис; автоматического отката на bootstrap DNS при отказе DoH нет. Для своего endpoint укажи доступные IPv4 DNS-серверы через запятую. Проверку TLS-сертификата оставляй включённой.")
         doh_note.setObjectName("InfoNote"); doh_note.setWordWrap(True); doh.layout().addWidget(doh_note)
-        warning=QLabel("Профиль WireGuard применяется отдельно от policy routing. Он меняет ключ (если передан), peer и добавляет IPv4 Address. Сторонние адреса не удаляются. После применения перейди к шагу 4 и запусти проверку готовности. DNS из .conf не применяется.")
+        warning=QLabel("Профиль WireGuard применяется отдельно от policy routing. Он меняет ключ (если передан) и peer. Для Address выбери замену предыдущего адреса профиля или отдельное добавление. Любые другие адреса интерфейса сохраняются. После применения проверь handshake и перейди к шагу 4. DNS из .conf не применяется.")
         warning.setObjectName("InfoNote"); warning.setWordWrap(True); wg.layout().addWidget(warning)
         row=QHBoxLayout(); save=QPushButton("Сохранить параметры сети"); save.setObjectName("PrimaryButton"); save.clicked.connect(self.save_settings); row.addWidget(save); p.layout().addLayout(row); p.layout().addStretch()
         l.addWidget(p); l.addWidget(wg); l.addWidget(wizard); l.addWidget(doh); l.addStretch(); return w
@@ -5455,10 +5501,12 @@ class App(QMainWindow):
             if ipaddress.ip_interface(cfg["wg_address"]).version!=4: raise ValueError("Для текущей выборочной маршрутизации нужен IPv4 Address WireGuard.")
             mtu=int(cfg["wg_mtu"])
             if not 576<=mtu<=9000: raise ValueError("MTU должен быть в диапазоне 576–9000.")
+            cfg["_previous_wg_address"]=self.settings.get("wg_address","").strip()
+            cfg["_address_mode"]=self.wg_address_mode.currentData() if hasattr(self,"wg_address_mode") else "replace"
             self.pending_wg_config=cfg
         except Exception as e: QMessageBox.warning(self,"Проверь WireGuard-профиль",str(e)); return
         if QMessageBox.question(self,"Сменить VPN-провайдера",
-            "Применить WireGuard-профиль? Если интерфейса с указанным именем нет, он будет создан. На нём будет добавлен или обновлён peer; существующий единственный peer будет заменён. Указанный адрес будет добавлен, но сторонние адреса интерфейса автоматически не удаляются. Mangle, NAT, address-list и routing table не изменяются.",
+            "Применить WireGuard-профиль? На интерфейсе будет добавлен или обновлён peer; существующий единственный peer будет заменён. Режим Address выбран отдельно: заменить сохранённый адрес прошлого профиля либо добавить новый, сохранив существующие. Сторонние адреса не удаляются. Mangle, NAT, address-list и routing table не изменяются.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
             self.pending_wg_config=None; return
         self.run_job("Применение нового WireGuard-профиля…",self._apply_wireguard_profile)
@@ -5470,15 +5518,6 @@ class App(QMainWindow):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}",wg): raise ValueError("Некорректное имя WireGuard-интерфейса.")
         exists=r.exec(f"/interface wireguard print count-only where name={q(wg)}").strip()
         if exists not in ("0","1"): raise RuntimeError(f"Найдено интерфейсов WireGuard с именем {wg}: {exists}. Ожидался максимум один.")
-        if exists=="1" and cfg.get("wg_address"):
-            pre_addr=ipaddress.ip_interface(cfg["wg_address"])
-            pre_family="/ip address" if pre_addr.version==4 else "/ipv6 address"
-            pre_existing=r.exec(f"{pre_family} print detail where interface={q(wg)}")
-            if cfg["wg_address"] not in pre_existing:
-                pre_managed=r.exec(f'{pre_family} print count-only where interface={q(wg)} and comment={q("VPN-MANAGER:WireGuard address")}').strip()
-                pre_total=r.exec(f'{pre_family} print count-only where interface={q(wg)}').strip()
-                if pre_total not in ("0",pre_managed): raise RuntimeError(f"На {wg} уже есть сторонние адреса. Peer и ключ не изменены; сначала проверь адреса интерфейса.")
-                if pre_managed not in ("0","1"): raise RuntimeError("Найдено несколько управляемых WG-адресов. Peer и ключ не изменены.")
         if exists=="0":
             # Если ключ задан в профиле — импортируем его; иначе RouterOS создаёт собственную пару ключей.
             create=f"/interface wireguard add name={q(wg)} mtu={int(cfg['wg_mtu'])}"
@@ -5496,17 +5535,11 @@ class App(QMainWindow):
         else: r.exec(f"/interface wireguard peers add interface={q(wg)} {peer_fields}",10)
         self.q.put(("LOG",f"Создан/обновлён WireGuard-интерфейс {wg} и peer; private-key скрыт в журнале."))
         if cfg["wg_address"]:
-            addr=ipaddress.ip_interface(cfg["wg_address"])
-            family="/ip address" if addr.version==4 else "/ipv6 address"
-            existing=r.exec(f"{family} print detail where interface={q(wg)}")
-            if cfg["wg_address"] not in existing:
-                managed=r.exec(f'{family} print count-only where interface={q(wg)} and comment={q("VPN-MANAGER:WireGuard address")}').strip()
-                foreign_count=r.exec(f'{family} print count-only where interface={q(wg)}').strip()
-                if foreign_count not in ("0",managed):
-                    raise RuntimeError(f"На {wg} уже есть сторонние адреса. Они не удалены; проверь адреса вручную перед повторным применением.")
-                if managed not in ("0","1"): raise RuntimeError("Найдено несколько управляемых WG-адресов; автоматическая замена остановлена.")
-                if managed=="1": r.exec(f'{family} remove [find where interface={q(wg)} and comment={q("VPN-MANAGER:WireGuard address")}]',10)
-                r.exec(f"{family} add address={q(cfg['wg_address'])} interface={q(wg)} comment={q('VPN-MANAGER:WireGuard address')}",10)
+            reconcile_wireguard_address(
+                r, wg, cfg["wg_address"],
+                previous_address=cfg.get("_previous_wg_address",""),
+                mode=cfg.get("_address_mode","replace"),
+            )
         # Подтверждаем, что интерфейс и peer действительно появились.
         verify_iface=r.exec(f"/interface wireguard print count-only where name={q(wg)}").strip()
         verify_peer=r.exec(f"/interface wireguard peers print count-only where interface={q(wg)}").strip()

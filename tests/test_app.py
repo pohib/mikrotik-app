@@ -48,7 +48,8 @@ class FakeWireGuardAddressRouter:
         address = address_match.group(1) if address_match else None
         if "print terse" in command:
             return "\\n".join(
-                f'{index} address="{item}" interface="furynet-wg"'
+                f'{index} address="{item}" interface="furynet-wg" '
+                + ('comment="VPN-MANAGER:WireGuard address"' if item == "192.0.2.10/32" else 'comment="FuryNet"')
                 for index, item in enumerate(self.addresses)
             )
         if "print count-only" in command:

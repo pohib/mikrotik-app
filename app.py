@@ -2481,15 +2481,15 @@ class App(QMainWindow):
         save=QPushButton("Сохранить .txt"); save.setObjectName("QuietButton"); save.clicked.connect(self.save_diagnostic_report); row.addWidget(save)
         p.layout().addLayout(row)
         client_box=QHBoxLayout()
-        self.client_input=QLineEdit(); self.client_input.setPlaceholderText("IP телефона в LAN, например 192.168.0.50")
-        self.client_input.setToolTip("Можно указать IP клиента вместе с доменом ниже: тогда диагностика дополнительно снимет conntrack-записи этого клиента к найденным IP сервиса.")
+        self.client_input=QLineEdit(); self.client_input.setPlaceholderText("IPv4 этого ПК в LAN, например 192.168.0.50")
+        self.client_input.setToolTip("Для пассивной диагностики можно указать любой LAN-клиент. Для активного HTTPS-теста IP должен совпадать с адресом компьютера, на котором запущено приложение.")
         client_box.addWidget(self.client_input,1)
         for label,fn in [("DHCP-клиенты",self.show_dhcp_clients),("Проверить IP клиента",self.diagnose_client),("Счётчики Mangle/DNS",self.show_policy_counters)]:
             b=QPushButton(label); b.clicked.connect(fn); client_box.addWidget(b)
         p.layout().addLayout(client_box)
         domain_box=QHBoxLayout()
         self.domain_diag_input=QLineEdit(); self.domain_diag_input.setPlaceholderText("Домен для проверки: youtube.com")
-        self.domain_diag_input.setToolTip("Если выше указан IPv4 клиента, отчёт дополнительно покажет conntrack-сессии клиента к адресам этого домена. Для достоверного результата создай трафик с устройства во время проверки.")
+        self.domain_diag_input.setToolTip("Укажи домен сервиса. Активный тест откроет новое HTTPS-соединение с этого ПК к реальному IPv4 сервиса и сверит прохождение через VPN.")
         domain_box.addWidget(self.domain_diag_input,1)
         domain_test=QPushButton("Проверить DNS → IP → VPN-list"); domain_test.setObjectName("QuietButton"); domain_test.clicked.connect(self.diagnose_domain_route)
         domain_box.addWidget(domain_test)
@@ -5918,7 +5918,7 @@ class App(QMainWindow):
                 f"TLS/HTTPS: {'OK' if tls_ok else 'ОШИБКА'}",
             ]
             if probe:
-                lines.extend((f"TLS version: {probe['tls_version']}", f"HTTP: {probe['http_status']}"))
+                lines.extend((f"TLS version: {probe['tls_version']}", f"HTTP: {probe['http_status']}", f"Source IP сокета: {probe['source_ip']}"))
             else:
                 lines.append(f"Ошибка HTTPS: {probe_error}")
             lines.extend((
@@ -5926,6 +5926,7 @@ class App(QMainWindow):
                 f"Прирост Mangle packets: {mangle_delta if mangle_delta is not None else 'нет данных'}",
                 f"Прирост WireGuard TX: {peer_tx_delta if peer_tx_delta is not None else 'нет данных'} bytes",
                 f"Прирост WireGuard RX: {peer_rx_delta if peer_rx_delta is not None else 'нет данных'} bytes",
+                "Примечание: счётчики Mangle и WireGuard глобальные; для чистой корреляции останови прочие активные VPN-передачи на время теста.",
                 "",
                 "ИТОГ: " + ("PASS — реальное HTTPS-соединение прошло по проверяемому VPN-пути." if passed else "INCONCLUSIVE/FAIL — прохождение через VPN не подтверждено; см. причины ниже."),
             ))

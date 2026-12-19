@@ -937,11 +937,14 @@ def parse_terse(text):
 def routeros_counter(output, field):
     """Read RouterOS key=value counters and the tabular print-stats format."""
     text = str(output or "")
-    match = re.search(rf"\b{re.escape(field)}=([\d.]+)([kMGT]?)\b", text, re.I)
+    match = re.search(rf"\\b{re.escape(field)}=([\\d.]+)(KiB|MiB|GiB|TiB|kB|MB|GB|TB|[kMGT]?)\\b", text, re.I)
     if match:
         value = float(match.group(1))
-        scale = {"": 1, "k": 1000, "m": 1000000, "g": 1000000000, "t": 1000000000000}
-        return int(value * scale[match.group(2).lower()])
+        unit = match.group(2).lower()
+        scale = {"": 1, "k": 1000, "m": 1000000, "g": 1000000000, "t": 1000000000000,
+                 "kb": 1000, "mb": 1000000, "gb": 1000000000, "tb": 1000000000000,
+                 "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4}
+        return int(value * scale[unit])
     if field.lower() in {"packets", "bytes"}:
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         header_index = next((i for i, line in enumerate(lines) if re.search(r"\bPACKETS\b", line, re.I) and re.search(r"\bBYTES\b", line, re.I)), None)

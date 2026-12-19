@@ -970,6 +970,54 @@ def routeros_active_route_uses_interface(output, interface):
     return False
 
 
+def routeros_wan_nat_mode(output, wan_addresses, lan_subnet, wan_interface):
+    expected_ips = set()
+    for value in wan_addresses:
+        try:
+            expected_ips.add(str(ipaddress.ip_interface(value).ip))
+        except ValueError:
+            continue
+    for row in parse_terse(str(output)):
+        fields = row["f"]
+        if "X" in row["flags"]:
+            continue
+        if fields.get("chain") != "srcnat" or fields.get("src-address") != lan_subnet or fields.get("out-interface") != wan_interface:
+            continue
+        if fields.get("action") == "masquerade":
+            return "masquerade"
+        if fields.get("action") == "src-nat":
+            targets = [part.strip() for part in fields.get("to-addresses", "").split(",") if part.strip()]
+            if any(target in expected_ips for target in targets):
+                return "src-nat"
+    return None
+
+
+def routeros_wan_input_drop(output, wan_interface):
+    for row in parse_terse(str(output)):
+        fields = row["f"]
+        if "X" in row["flags"] or fields.get("chain") != "input" or fields.get("action") != "drop":
+            continue
+        if fields.get("in-interface") == wan_interface:
+            return True
+        if "wan" in {item.strip().lower() for item in fields.get("in-interface-list", "").split(",")}:
+            return True
+    return False
+
+
+def routeros_wan_dns_accept(output, wan_interface, protocol):
+    for row in parse_terse(str(output)):
+        fields = row["f"]
+        if "X" in row["flags"] or fields.get("chain") != "input" or fields.get("action") != "accept":
+            continue
+        if fields.get("protocol") != protocol.lower() or fields.get("dst-port") != "53":
+            continue
+        if fields.get("in-interface") == wan_interface:
+            return True
+        if "wan" in {item.strip().lower() for item in fields.get("in-interface-list", "").split(",")}:
+            return True
+    return False
+
+
 def probe_https_service(domain, address, timeout=10):
     """Open a fresh TLS/HTTP connection to a resolved IPv4 while preserving SNI."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route_probe:
@@ -4955,7 +5003,7 @@ class App(QMainWindow):
             "WAN interface": f"/interface monitor-traffic interface={ros_q(f['wan_interface'])} once",
             "Main default route": "/ip route print detail where dst-address=0.0.0.0/0 and routing-table=main",
             "Routing settings": "/routing settings print",
-            "VPN default route": f"/ip route print detail where dst-address=0.0.0.0/0 and routing-table={ros_q(f['route_table'])}",
+            "VPN default route": f"/ip route print terse where dst-address=0.0.0.0/0 and routing-table={ros_q(f['route_table'])}",
             "DNS configuration": "/ip dns print",
             "DNS resolve Cloudflare": ':put [:resolve "cloudflare.com"]',
             "DNS resolve YouTube": ':put [:resolve "youtube.com"]',
@@ -4973,7 +5021,8 @@ class App(QMainWindow):
             "Wizard WAN DNS UDP drop": f'/ip firewall filter print terse where comment={ros_q("VPN-MANAGER-WAN-DNS-DROP-UDP")}',
             "Wizard WAN DNS TCP drop": f'/ip firewall filter print terse where comment={ros_q("VPN-MANAGER-WAN-DNS-DROP-TCP")}',
             "Wizard NAT rule": f'/ip firewall nat print terse where comment={ros_q(NAT_COMMENT)}',
-            "Wizard WAN NAT rule": f'/ip firewall nat print terse where chain=srcnat and action=masquerade and src-address={ros_q(f["lan_subnet"])} and out-interface={ros_q(f["wan_interface"])}',
+            "Wizard WAN NAT rule": f'/ip firewall nat print terse where chain=srcnat and src-address={ros_q(f["lan_subnet"])} and out-interface={ros_q(f["wan_interface"])}',
+            "Wizard WAN addresses": f'/ip address print terse where interface={ros_q(f["wan_interface"])}',
             "Wizard main route": '/ip route print terse where dst-address=0.0.0.0/0 and routing-table=main',
             "Wizard routing rules": '/routing rule print terse',
             "Wizard managed route": f'/ip route print detail where comment={ros_q("VPN-MANAGER-WG-DEFAULT")}',
@@ -5165,15 +5214,17 @@ class App(QMainWindow):
             add("info","Policy routing","Не удалось прочитать VPN/WAN failover routes",raw["VPN default route"],"Проверь права SSH и имя routing table.")
         else:
             route_entries=parse_terse(raw["VPN default route"])
-            primary_active=any("A" in x["flags"] and (x["f"].get("comment")=="VPN-MANAGER-WG-DEFAULT" or (x["f"].get("comment")=="FuryNet default route" and x["f"].get("gateway")==f["wg_interface"])) for x in route_entries)
-            backup_active=any("A" in x["flags"] and x["f"].get("comment")=="VPN-MANAGER-WAN-FALLBACK" for x in route_entries)
+            primary_active=routeros_active_route_uses_interface(raw["VPN default route"],f["wg_interface"])
+            backup_active=routeros_active_route_uses_interface(raw["VPN default route"],f["wan_interface"])
             recursive_detected=any("@" in x["f"].get("gateway","") for x in route_entries)
             if primary_active:
-                add("ok","Policy routing","Прямой default route через WireGuard активен; WAN fallback подготовлен",raw["VPN default route"],"Primary gateway указывает непосредственно на WG-интерфейс. Резервный маршрут привязан к WAN next-hop без рекурсивного разрешения.")
+                add("ok","Policy routing","Активный default route через WireGuard найден",raw["VPN default route"],"Проверен фактический ACTIVE-флаг и gateway/immediate-gw, а не только наличие записи.")
             elif backup_active:
-                add("warn","Policy routing","Прямой WG default неактивен: активен WAN fallback",raw["VPN default route"],"Выбранные домены/IP сейчас идут напрямую через WAN. Проверь состояние WG-интерфейса и peer handshake.")
+                add("warn","Policy routing","WG default неактивен; выбранный трафик сейчас уйдёт через активный WAN fallback",raw["VPN default route"],"Проверь состояние WG-интерфейса и peer handshake.")
             else:
-                add("bad","Policy routing","Нет активного маршрута ни через WireGuard, ни через WAN fallback",raw["VPN default route"],"Проверь прямой WG default, прямой WAN fallback и состояние интерфейсов.")
+                add("bad","Policy routing","Нет активного default route ни через WireGuard, ни через WAN в выбранной таблице",raw["VPN default route"],"Проверь direct WG default и direct WAN fallback.")
+            if primary_active and not backup_active:
+                add("warn","Policy routing · WAN fallback","Активный VPN-маршрут работает, но WAN fallback в выбранной таблице не найден",raw["VPN default route"],"Сейчас VPN-маршрут есть. Для прямого fallback при отказе WG нужен отдельный активный WAN default route с большим distance.")
             if recursive_detected:
                 add("warn","Policy routing · legacy routes","Обнаружены старые рекурсивные gateway",raw["VPN default route"],"Диагностика работает только на чтение и не меняет маршруты. Запусти применение VPN-инфраструктуры для миграции управляемых записей на прямые gateway.")
         if failed("VPN interface ping"):
@@ -5203,12 +5254,13 @@ class App(QMainWindow):
         if not failed("Wizard main route") and not main_default_uses_interface(parse_terse(raw["Wizard main route"]),f["wan_interface"]):
             add("bad","Мастер настройки · прямой WAN", "Основной default route через WAN отсутствует или неактивен",raw["Wizard main route"],"Восстанови обычный WAN-маршрут в таблице main. Не создавай default route в main через WireGuard.")
         if not failed("Wizard WAN NAT rule"):
-            wan_nat_entries=parse_terse(raw["Wizard WAN NAT rule"])
-            expected_wan_nat={"chain":"srcnat","action":"masquerade","src-address":f["lan_subnet"],"out-interface":f["wan_interface"]}
-            if len(wan_nat_entries)!=1 or "X" in wan_nat_entries[0]["flags"] or any(wan_nat_entries[0]["f"].get(k)!=v for k,v in expected_wan_nat.items()):
-                add("bad","Мастер настройки · WAN NAT","NAT для прямого WAN fallback отсутствует, отключён или отличается от LAN/WAN профиля",raw["Wizard WAN NAT rule"],"Проверь masquerade: src-address LAN subnet и out-interface WAN. Без этого выбранные цели при отказе WG не смогут нормально выйти напрямую.")
+            wan_nat_addresses=[row["f"].get("address","") for row in parse_terse(raw.get("Wizard WAN addresses",""))]
+            wan_nat_mode=routeros_wan_nat_mode(raw["Wizard WAN NAT rule"],wan_nat_addresses,f["lan_subnet"],f["wan_interface"])
+            if wan_nat_mode is None:
+                add("bad","Мастер настройки · WAN NAT","Не найдено активное корректное NAT-правило для LAN → WAN",raw["Wizard WAN NAT rule"],"Допустимы masquerade либо src-nat на адрес, назначенный WAN-интерфейсу. Проверь src-address, out-interface и to-addresses.")
             else:
-                add("ok","Мастер настройки · WAN NAT","NAT для прямого WAN fallback активен",raw["Wizard WAN NAT rule"],"LAN-трафик, переключённый с WireGuard на WAN, будет маскироваться на WAN-интерфейсе.")
+                label="WAN masquerade активно" if wan_nat_mode=="masquerade" else "WAN src-nat на адрес интерфейса активно"
+                add("ok","Мастер настройки · WAN NAT",label,raw["Wizard WAN NAT rule"],"Проверены LAN subnet, WAN interface и фактический режим трансляции адресов.")
         if not failed("Wizard fallback routes"):
             fallback_entries=parse_terse(raw["Wizard fallback routes"])
             if not any("A" in x["flags"] for x in fallback_entries):
@@ -5239,13 +5291,20 @@ class App(QMainWindow):
             if f["lan_dns"] not in lan_addresses:
                 add("bad","Мастер настройки · LAN IP",f"Адрес DNS-шлюза {f['lan_dns']} не найден на интерфейсе {f['lan_interface']}",lan_addresses,"Сверь LAN interface и LAN DNS IP в мастере. Не добавляй IP автоматически, если он уже используется другим устройством.")
         for key,proto in (("Wizard WAN DNS UDP drop","UDP"),("Wizard WAN DNS TCP drop","TCP")):
-            if not failed(key):
-                entries=parse_terse(raw[key])
-                expected={"chain":"input","action":"drop","protocol":proto.lower(),"dst-port":"53","in-interface":f["wan_interface"]}
-                if len(entries)!=1 or "X" in entries[0]["flags"] or any(entries[0]["f"].get(k)!=v for k,v in expected.items()):
-                    add("bad","Мастер настройки · DNS Firewall",f"WAN DNS drop {proto} отсутствует, отключён или имеет неверный интерфейс",raw[key],"Оставь DNS resolver доступным только из LAN. Проверь action=drop, in-interface WAN и порт 53.")
-                else:
-                    add("ok","Мастер настройки · DNS Firewall",f"WAN DNS {proto} блокируется на входе",raw[key],"DNS-запросы из LAN разрешаются отдельным правилом; запросы с WAN блокируются.")
+            if failed(key):
+                add("info","Мастер настройки · DNS Firewall",f"Не удалось проверить WAN DNS drop {proto}",raw[key],"Повтори проверку после восстановления доступа к firewall.")
+                continue
+            entries=parse_terse(raw[key])
+            expected={"chain":"input","action":"drop","protocol":proto.lower(),"dst-port":"53","in-interface":f["wan_interface"]}
+            dedicated=any("X" not in row["flags"] and all(row["f"].get(k)==v for k,v in expected.items()) for row in entries)
+            general_drop=routeros_wan_input_drop(raw["Firewall filter"],f["wan_interface"]) if not failed("Firewall filter") else False
+            explicit_allow=routeros_wan_dns_accept(raw["Firewall filter"],f["wan_interface"],proto) if not failed("Firewall filter") else False
+            if dedicated:
+                add("ok","Мастер настройки · DNS Firewall",f"WAN DNS {proto} блокируется отдельным правилом",raw[key],"Запросы с WAN блокируются отдельным правилом на input.")
+            elif general_drop and not explicit_allow:
+                add("info","Мастер настройки · DNS Firewall",f"WAN DNS {proto} защищён общим input-drop, отдельное правило мастера отсутствует",raw["Firewall filter"],"Общее активное правило drop на WAN закрывает входящий DNS; проверь порядок правил и отсутствие более раннего WAN accept.")
+            else:
+                add("warn","Мастер настройки · DNS Firewall",f"Не удалось подтвердить блокировку WAN DNS {proto}",raw[key]+"\\n"+raw["Firewall filter"],"Нужен отдельный WAN DNS drop либо общий WAN input-drop без более раннего разрешающего правила для DNS.")
         if not failed("Managed Mangle") and nonempty("Managed Mangle"):
             entries=parse_terse(raw["Managed Mangle"])
             if len(entries)==1:

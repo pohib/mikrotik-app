@@ -721,3 +721,40 @@ def test_routeros_general_wan_input_drop_protects_dns_without_explicit_allow():
     assert manager.routeros_wan_input_drop(firewall, "WAN")
     assert not manager.routeros_wan_dns_accept(firewall, "WAN", "udp")
     assert manager.routeros_wan_dns_accept(explicit_dns_allow, "WAN", "udp")
+
+
+def test_routeros_counter_parses_tabular_print_stats_output():
+    output = (
+        "Columns: CHAIN, ACTION, BYTES, PACKETS\\n"
+        "# CHAIN ACTION BYTES PACKETS\\n"
+        ";;; VPN-MANAGER-TEMP-SERVICE-TEST\\n"
+        "1 output mark-routing 240 4"
+    )
+    assert manager.routeros_counter(output, "packets") == 4
+    assert manager.routeros_counter(output, "bytes") == 240
+
+
+def test_routeros_counter_parses_scaled_peer_counters():
+    assert manager.routeros_counter('rx=2.2KiB tx=25.4KiB', 'tx') == 25400
+
+
+def test_routeros_lan_client_candidates_merge_dhcp_and_arp_and_filter_subnet():
+    dhcp = (
+        '0 D address=192.168.0.20 mac-address=AA:BB:CC:DD:EE:01 status=bound\\n'
+        '1 X address=192.168.0.30 mac-address=AA:BB:CC:DD:EE:02 status=waiting\\n'
+        '2 D address=192.168.1.40 mac-address=AA:BB:CC:DD:EE:03 status=bound'
+    )
+    arp = (
+        '0 D address=192.168.0.20 mac-address=AA:BB:CC:DD:EE:01 interface=bridge status=reachable\\n'
+        '1 D address=192.168.0.21 mac-address=AA:BB:CC:DD:EE:04 interface=bridge status=reachable\\n'
+        '2 D address=192.168.0.22 mac-address=AA:BB:CC:DD:EE:05 interface=bridge status=incomplete'
+    )
+    found = manager.routeros_lan_client_candidates(dhcp, arp, '192.168.0.0/24')
+    assert [item['address'] for item in found] == ['192.168.0.20', '192.168.0.21']
+    assert found[0]['sources'] == ['ARP', 'DHCP']
+
+
+def test_routeros_ping_received_parses_success_and_total_loss():
+    assert manager.routeros_ping_received('sent=3 received=2 packet-loss=33%') == 2
+    assert manager.routeros_ping_received('sent=3 received=0 packet-loss=100%') == 0
+    assert manager.routeros_ping_received('packet-loss=50%') == 1

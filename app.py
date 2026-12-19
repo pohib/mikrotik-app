@@ -504,7 +504,7 @@ def ros_q(s: str) -> str:
 
 
 def reconcile_wireguard_address(router, interface, new_address, previous_address="", mode="replace"):
-    """Synchronize IPv4 addresses on the selected WireGuard interface with the profile."""
+    """Replace the previous profile IPv4 address, preserving unrelated interface configuration."""
     parsed_new = ipaddress.ip_interface(new_address)
     if parsed_new.version != 4:
         raise ValueError("Для текущей конфигурации WireGuard поддерживается только IPv4 Address.")
@@ -514,35 +514,49 @@ def reconcile_wireguard_address(router, interface, new_address, previous_address
         raise ValueError("Неизвестный режим управления адресом WireGuard.")
 
     if mode == "replace":
-        # A profile replacement owns the IPv4 address set on this dedicated
-        # WireGuard interface. Do not rely only on the locally remembered
-        # previous address: older/manual profiles may not have been persisted
-        # in this application's settings. Keep the requested address and
-        # remove every other IPv4 address from this interface. IPv6 and all
-        # addresses on other interfaces are untouched.
+        targets = set()
+        try:
+            parsed_previous = ipaddress.ip_interface(previous_address) if previous_address else None
+        except ValueError:
+            parsed_previous = None
+        if parsed_previous and parsed_previous.version == 4 and str(parsed_previous) != str(parsed_new):
+            targets.add(str(parsed_previous))
+
+        # Legacy profiles may predate persistence of wg_address. In that case,
+        # identify a single untagged IPv4 address as the old profile address.
+        # If several untagged addresses exist, stop rather than deleting
+        # unrelated configuration by guesswork.
         inventory = router.exec(f"{family} print terse where interface={q(interface)}", 15)
         rows = parse_terse(inventory)
-        addresses = []
+        untagged = []
         for row in rows:
             fields = row.get("f", {})
             if fields.get("interface") != interface:
                 continue
-            raw_address = fields.get("address", "")
             try:
-                parsed = ipaddress.ip_interface(raw_address)
+                parsed = ipaddress.ip_interface(fields.get("address", ""))
             except ValueError:
                 continue
-            if parsed.version == 4 and str(parsed) != str(parsed_new):
-                addresses.append(str(parsed))
-        if len(addresses) != len(set(addresses)):
-            raise RuntimeError("На WireGuard-интерфейсе обнаружены повторяющиеся IPv4-адреса; замена остановлена.")
-        for address in addresses:
-            count = router.exec(
+            if parsed.version != 4 or str(parsed) == str(parsed_new):
+                continue
+            comment = fields.get("comment", "")
+            if comment != "VPN-MANAGER:WireGuard address":
+                untagged.append(str(parsed))
+        if not parsed_previous and len(untagged) > 1:
+            raise RuntimeError(
+                "Найдено несколько IPv4-адресов без метки приложения на WireGuard-интерфейсе. "
+                "Не удалось безопасно определить адрес предыдущего профиля; удаление остановлено."
+            )
+        if not parsed_previous and len(untagged) == 1:
+            targets.add(untagged[0])
+
+        for address in sorted(targets):
+            old_count = router.exec(
                 f"{family} print count-only where interface={q(interface)} and address={q(address)}"
             ).strip()
-            if count not in ("0", "1"):
+            if old_count not in ("0", "1"):
                 raise RuntimeError(f"Адрес {address} найден несколько раз; автоматическая замена остановлена.")
-            if count == "1":
+            if old_count == "1":
                 router.exec(
                     f"{family} remove [find where interface={q(interface)} and address={q(address)}]",
                     10,
@@ -3086,7 +3100,7 @@ class App(QMainWindow):
         self.wg_address_mode=QComboBox()
         self.wg_address_mode.addItem("Заменить адрес предыдущего профиля", "replace")
         self.wg_address_mode.addItem("Добавить адрес отдельно, сохранив старые", "add")
-        self.wg_address_mode.setToolTip("«Заменить» удаляет все прежние IPv4-адреса только с выбранного WireGuard-интерфейса и оставляет адрес нового профиля. «Добавить» сохраняет существующие адреса. IPv6 и другие интерфейсы не затрагиваются.")
+        self.wg_address_mode.setToolTip("«Заменить» удаляет адрес предыдущего профиля. Если он не сохранён, приложение удалит только один однозначно определяемый старый адрес без своей метки; при неоднозначности остановится. «Добавить» сохраняет существующие адреса.")
         wgform.addRow("Обработка Address", self.wg_address_mode)
         wg.layout().addLayout(wgform)
         wgbuttons=QHBoxLayout()
@@ -5734,7 +5748,7 @@ class App(QMainWindow):
             self.pending_wg_config=cfg
         except Exception as e: QMessageBox.warning(self,"Проверь WireGuard-профиль",str(e)); return
         if QMessageBox.question(self,"Сменить VPN-провайдера",
-            "Применить WireGuard-профиль? На интерфейсе будет добавлен или обновлён peer; существующий единственный peer будет заменён. Режим Address выбран отдельно: при замене будут синхронизированы все IPv4-адреса выбранного WireGuard-интерфейса с новым профилем; режим добавления сохранит существующие адреса. IPv6 и адреса других интерфейсов не затрагиваются. Mangle, NAT, address-list и routing table не изменяются.",
+            "Применить WireGuard-профиль? На интерфейсе будет добавлен или обновлён peer; существующий единственный peer будет заменён. Режим Address выбран отдельно: при замене будет удалён адрес предыдущего профиля (если он не сохранён в настройках, приложение попробует определить единственный старый адрес без своей метки; при неоднозначности остановится). Режим добавления сохранит существующие адреса. Mangle, NAT, address-list и routing table не изменяются.",
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
             self.pending_wg_config=None; return
         self.run_job("Применение нового WireGuard-профиля…",self._apply_wireguard_profile)

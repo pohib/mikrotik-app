@@ -645,3 +645,42 @@ def test_prepare_router_uses_custom_wizard_profile_for_all_policy_rules():
     assert "out-interface=ether1" in joined
     assert "routing-table=vpn" not in joined
     assert "vpn_domains" not in joined
+
+
+def test_routeros_counter_parses_packet_and_byte_fields():
+    output = ";;; VPN-MANAGER-DOMAIN-ROUTE packets=42 bytes=8192"
+    assert manager.routeros_counter(output, "packets") == 42
+    assert manager.routeros_counter(output, "bytes") == 8192
+    assert manager.routeros_counter(output, "tx") is None
+
+
+def test_routeros_peer_counters_parse_rx_and_tx():
+    assert manager.routeros_peer_counters("rx=1234 tx=5678") == (1234, 5678)
+
+
+def test_routeros_address_list_contains_exact_ip_and_subnet():
+    output = (
+        '0 D address=142.251.154.4 list="vpn_domains" comment="created for youtube.com."\\n'
+        '1 address=203.0.113.0/24 list="vpn_domains"'
+    )
+    assert manager.routeros_address_list_contains(output, "142.251.154.4")
+    assert manager.routeros_address_list_contains(output, "203.0.113.9")
+    assert not manager.routeros_address_list_contains(output, "198.51.100.10")
+
+
+def test_routeros_active_route_requires_active_wireguard_gateway():
+    active = (
+        '0 As dst-address=0.0.0.0/0 routing-table=vpn gateway=furynet-wg '
+        'immediate-gw=furynet-wg'
+    )
+    inactive = (
+        '0 Is dst-address=0.0.0.0/0 routing-table=vpn gateway=furynet-wg '
+        'immediate-gw=furynet-wg'
+    )
+    wan = (
+        '0 As dst-address=0.0.0.0/0 routing-table=vpn gateway=192.168.1.1%WAN '
+        'immediate-gw=192.168.1.1%WAN'
+    )
+    assert manager.routeros_active_route_uses_interface(active, "furynet-wg")
+    assert not manager.routeros_active_route_uses_interface(inactive, "furynet-wg")
+    assert not manager.routeros_active_route_uses_interface(wan, "furynet-wg")

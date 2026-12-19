@@ -35,6 +35,64 @@ def test_parse_terse_preserves_flags_and_fields():
     assert parsed[0]["f"]["mtu"] == "1500"
 
 
+class FakeWireGuardAddressRouter:
+    def __init__(self, addresses):
+        self.addresses = list(addresses)
+        self.commands = []
+
+    def exec(self, command, timeout=None):
+        self.commands.append(command)
+        import re
+
+        address_match = re.search(r'address="([^"]+)"', command)
+        address = address_match.group(1) if address_match else None
+        if "print count-only" in command:
+            return str(sum(item == address for item in self.addresses))
+        if " remove " in command:
+            self.addresses = [item for item in self.addresses if item != address]
+            return ""
+        if " add " in command:
+            self.addresses.append(address)
+            return ""
+        raise AssertionError(f"Unexpected RouterOS command: {command}")
+
+
+def test_wireguard_profile_replace_removes_only_previous_profile_address():
+    router = FakeWireGuardAddressRouter(["10.8.0.34/32", "192.0.2.10/32"])
+
+    manager.reconcile_wireguard_address(
+        router, "furynet-wg", "10.8.0.144/32",
+        previous_address="10.8.0.34/32", mode="replace",
+    )
+
+    assert router.addresses == ["192.0.2.10/32", "10.8.0.144/32"]
+    assert not any("192.0.2.10/32" in command for command in router.commands)
+
+
+def test_wireguard_profile_add_mode_preserves_all_existing_addresses():
+    router = FakeWireGuardAddressRouter(["10.8.0.34/32", "192.0.2.10/32"])
+
+    manager.reconcile_wireguard_address(
+        router, "furynet-wg", "10.8.0.144/32",
+        previous_address="10.8.0.34/32", mode="add",
+    )
+
+    assert router.addresses == [
+        "10.8.0.34/32", "192.0.2.10/32", "10.8.0.144/32"
+    ]
+
+
+def test_wireguard_profile_does_not_duplicate_existing_new_address():
+    router = FakeWireGuardAddressRouter(["10.8.0.144/32", "192.0.2.10/32"])
+
+    manager.reconcile_wireguard_address(
+        router, "furynet-wg", "10.8.0.144/32",
+        previous_address="10.8.0.34/32", mode="add",
+    )
+
+    assert router.addresses == ["10.8.0.144/32", "192.0.2.10/32"]
+
+
 def test_interface_inventory_lists_real_names_without_assigning_roles():
     rows = manager.parse_terse(
         '0 R name=ether1 type=ether mtu=1500\n'

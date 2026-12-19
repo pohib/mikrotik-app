@@ -969,6 +969,22 @@ def routeros_counter(output, field):
 def routeros_peer_counters(output):
     return routeros_counter(output, "rx"), routeros_counter(output, "tx")
 
+def routeros_connection_reply_seen(output):
+    """Return True/False when RouterOS conntrack exposes the seen-reply flag."""
+    text = str(output or "")
+    if re.search(r"\\bseen-reply=yes\\b", text, re.I):
+        return True
+    if re.search(r"\\bseen-reply=no\\b", text, re.I):
+        return False
+    for line in text.splitlines():
+        if re.search(r"\\bprotocol=tcp\\b", line, re.I):
+            flags = re.match(r"^\\s*\\d+\\s+([A-Z]+)", line)
+            if flags:
+                return "S" in flags.group(1)
+    if re.search(r"no such item|no entries|empty", text, re.I):
+        return None
+    return None
+
 
 def routeros_lan_client_candidates(dhcp_output, arp_output, lan_subnet):
     """Merge DHCP leases and ARP entries into unique, in-subnet IPv4 candidates."""
@@ -6078,6 +6094,8 @@ class App(QMainWindow):
             mangle_delta = None
             peer_tx_delta = None
             peer_rx_delta = None
+            conntrack_after = ""
+            conntrack_reply_seen = None
             try:
                 mangle_before = read("WireGuard peer counters",
                     f"/interface wireguard peers print detail where interface={ros_q(profile['wg_interface'])}")
@@ -6113,6 +6131,9 @@ class App(QMainWindow):
                     f'/ip firewall mangle print stats detail where comment={ros_q(marker)}')
                 peer_after = read("WireGuard peer counters after probe",
                     f"/interface wireguard peers print detail where interface={ros_q(profile['wg_interface'])}")
+                conntrack_after = read("HTTPS conntrack after probe",
+                    f"/ip firewall connection print detail where dst-address={address} and dst-port=443")
+                conntrack_reply_seen = routeros_connection_reply_seen(conntrack_after)
                 rule_packets = routeros_counter(mangle_after, "packets")
                 peer_rx_after, peer_tx_after = routeros_peer_counters(peer_after)
                 peer_tx_delta = None if peer_tx_before is None or peer_tx_after is None else peer_tx_after - peer_tx_before
@@ -6133,6 +6154,7 @@ class App(QMainWindow):
                     f"HTTP status code: {http_code if http_code is not None else 'не получен'}",
                     f"WireGuard TX delta: {peer_tx_delta if peer_tx_delta is not None else 'нет данных'} bytes",
                     f"WireGuard RX delta: {peer_rx_delta if peer_rx_delta is not None else 'нет данных'} bytes",
+                    f"Conntrack seen-reply: {conntrack_reply_seen if conntrack_reply_seen is not None else 'не определён'}",
                     "",
                     "ИТОГ: " + ("PASS — роутер выполнил HTTPS-запрос к сервису через выбранную VPN routing table." if passed else "FAIL/INCONCLUSIVE — реальный HTTPS-проход через VPN не подтверждён."),
                 ]
@@ -6144,6 +6166,12 @@ class App(QMainWindow):
                     report.append("Причина: временное output mangle правило не увидело исходящий HTTPS-пакет.")
                 if peer_tx_delta is None or peer_tx_delta <= 0:
                     report.append("Причина: счётчик WireGuard TX не увеличился или недоступен.")
+                if conntrack_reply_seen is False:
+                    report.append("Диагноз: conntrack не увидел ответный пакет TCP. Вероятно, TCP SYN уходит без SYN-ACK (маршрут/AllowedIPs/NAT/удалённая сторона/фильтрация).")
+                elif conntrack_reply_seen is True and not fetch_ok:
+                    report.append("Диагноз: TCP-ответ от удалённой стороны наблюдался; искать проблему выше TCP — TLS, сертификат, HTTP redirect или тайм-аут Fetch.")
+                elif conntrack_reply_seen is None:
+                    report.append("Диагноз: RouterOS не предоставил однозначную conntrack-запись; нельзя определить, вернулся ли TCP-ответ.")
             finally:
                 if rule_added:
                     cleanup = self.cmd(router, f'/ip firewall mangle remove [find where comment={ros_q(marker)}]', timeout=20)
@@ -6163,6 +6191,8 @@ class App(QMainWindow):
                 self.q.put(("DIAGOUT", ("Счётчики временного output mangle", mangle_after, False, True)))
             if peer_after:
                 self.q.put(("DIAGOUT", ("Счётчики WireGuard peer", peer_after, False, True)))
+            if conntrack_after:
+                self.q.put(("DIAGOUT", ("HTTPS conntrack", conntrack_after, False, True)))
             self.q.put(("LOG", f"Router-side HTTPS VPN test {domain} → {address}: {'PASS' if passed else 'FAIL/INCONCLUSIVE'}."))
 
         self.run_job(f"Проверка HTTPS {domain} через VPN на MikroTik…", job)

@@ -5518,6 +5518,23 @@ class App(QMainWindow):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}",wg): raise ValueError("Некорректное имя WireGuard-интерфейса.")
         exists=r.exec(f"/interface wireguard print count-only where name={q(wg)}").strip()
         if exists not in ("0","1"): raise RuntimeError(f"Найдено интерфейсов WireGuard с именем {wg}: {exists}. Ожидался максимум один.")
+        if exists=="1" and cfg.get("wg_address"):
+            new_address=str(ipaddress.ip_interface(cfg["wg_address"]))
+            new_count=r.exec(
+                f'/ip address print count-only where interface={q(wg)} and address={q(new_address)}'
+            ).strip()
+            if new_count not in ("0","1"):
+                raise RuntimeError("Новый Address найден несколько раз; ключ и peer не изменены.")
+            previous=cfg.get("_previous_wg_address","")
+            if cfg.get("_address_mode","replace")=="replace" and previous:
+                try: previous=str(ipaddress.ip_interface(previous))
+                except ValueError: previous=""
+                if previous and previous!=new_address:
+                    old_count=r.exec(
+                        f'/ip address print count-only where interface={q(wg)} and address={q(previous)}'
+                    ).strip()
+                    if old_count not in ("0","1"):
+                        raise RuntimeError("Предыдущий Address найден несколько раз; ключ и peer не изменены.")
         if exists=="0":
             # Если ключ задан в профиле — импортируем его; иначе RouterOS создаёт собственную пару ключей.
             create=f"/interface wireguard add name={q(wg)} mtu={int(cfg['wg_mtu'])}"

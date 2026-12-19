@@ -6090,7 +6090,8 @@ class App(QMainWindow):
                 fetch_command = (
                     f':onerror fetchErr,fetchAttr in={{ '
                     f':local r [/tool fetch url={ros_q("https://" + domain + "/")} '
-                    f'address={address} http-method=head output=none as-value]; '
+                    f'address={address} host={ros_q(domain)} ip-type=ipv4 '
+                    f'http-method=get http-max-redirect-count=2 output=none as-value]; '
                     ':put ("fetch-status=" . ($r->"status")); '
                     ':put ("http-code=" . ($r->"code")) '
                     '} do={ :put ("fetch-error=" . $fetchErr); '

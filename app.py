@@ -5884,10 +5884,13 @@ class App(QMainWindow):
                     f"Добавлено правило только для локального HTTPS-запроса роутера к {address}:443; routing-mark={profile['route_table']}.", False, True)))
 
                 fetch_command = (
+                    f':onerror fetchErr,fetchAttr in={{ '
                     f':local r [/tool fetch url={ros_q("https://" + domain + "/")} '
-                    f'address={address} http-method=head output=user as-value]; '
+                    f'address={address} http-method=head output=none as-value]; '
                     ':put ("fetch-status=" . ($r->"status")); '
-                    ':put ("http-code=" . ($r->"code"))'
+                    ':put ("http-code=" . ($r->"code")) '
+                    '} do={ :put ("fetch-error=" . $fetchErr); '
+                    ':put ("http-code=" . ($fetchAttr->"code")) }'
                 )
                 try:
                     fetch_output = read("HTTPS fetch", fetch_command)
@@ -5904,9 +5907,9 @@ class App(QMainWindow):
                 peer_rx_delta = None if peer_rx_before is None or peer_rx_after is None else peer_rx_after - peer_rx_before
                 status_match = re.search(r"fetch-status=([\\w-]+)", fetch_output, re.I)
                 code_match = re.search(r"http-code=(\\d+)", fetch_output, re.I)
-                fetch_ok = bool(status_match and status_match.group(1).lower() == "finished")
+                fetch_ok = bool(status_match and status_match.group(1).lower() == "finished") or http_code is not None
                 http_code = int(code_match.group(1)) if code_match else None
-                http_ok = http_code is not None and 200 <= http_code < 500
+                http_ok = http_code is not None and 100 <= http_code < 600
                 passed = fetch_ok and http_ok and rule_packets is not None and rule_packets > 0 and peer_tx_delta is not None and peer_tx_delta > 0
                 report = [
                     f"Сервис: {domain}",

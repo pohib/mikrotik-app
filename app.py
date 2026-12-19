@@ -5263,10 +5263,14 @@ class App(QMainWindow):
                 add("ok","Мастер настройки · WAN NAT",label,raw["Wizard WAN NAT rule"],"Проверены LAN subnet, WAN interface и фактический режим трансляции адресов.")
         if not failed("Wizard fallback routes"):
             fallback_entries=parse_terse(raw["Wizard fallback routes"])
-            if not any("A" in x["flags"] for x in fallback_entries):
-                add("bad","Мастер настройки · WAN fallback","Не найден активный прямой резервный маршрут через WAN",raw["Wizard fallback routes"],"Проверь gateway=IP%WAN, check-gateway=ping и основной main default route.")
+            managed_fallback_active=any("A" in x["flags"] and "X" not in x["flags"] for x in fallback_entries)
+            any_wan_fallback_active=routeros_active_route_uses_interface(raw["VPN default route"],f["wan_interface"]) if not failed("VPN default route") else False
+            if managed_fallback_active:
+                add("ok","Мастер настройки · WAN fallback","Управляемый прямой резервный маршрут через WAN активен",raw["Wizard fallback routes"],"Если WG-интерфейс станет недоступен, distance=2 WAN route сможет принять выбранный трафик.")
+            elif any_wan_fallback_active:
+                add("info","Мастер настройки · WAN fallback","Активный WAN fallback найден, но он не помечен комментарием приложения",raw["VPN default route"],"Маршрут существует и ведёт через WAN. Приложение не будет считать стороннюю запись своей и не станет автоматически её изменять.")
             else:
-                add("ok","Мастер настройки · WAN fallback","Прямой резервный маршрут через WAN активен",raw["Wizard fallback routes"],"Если WG-интерфейс станет недоступен, distance=2 WAN route сможет принять выбранный трафик.")
+                add("warn","Мастер настройки · WAN fallback","Активный прямой резервный маршрут через WAN не подтверждён",raw["Wizard fallback routes"],"VPN default route сейчас может работать через WG, но при отказе туннеля fallback не подтверждён. Добавь прямой WAN gateway с большим distance, если нужен автоматический возврат на WAN.")
         if not failed("Wizard managed route") and not nonempty("Wizard managed route"):
             add("warn","Мастер настройки · VPN default route","Прямой управляемый primary default route VPN не найден",raw["Wizard managed route"],"Проверь gateway, который должен непосредственно указывать на WireGuard-интерфейс.")
         if not failed("Wizard routing rules"):

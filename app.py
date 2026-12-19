@@ -5890,7 +5890,7 @@ class App(QMainWindow):
                     )
                     read("Temporary observation rule", command)
                     added.append(comment)
-                self.q.put(("DIAGOUT", ("Окно наблюдения", f"Наблюдаем {client} → {', '.join(eligible)} TCP/любые протоколы в chain=prerouting в течение 15 секунд. Правила только считают пакеты и не меняют маршрут.", False, True)))
+                self.q.put(("DIAGOUT", ("Окно наблюдения", f"Наблюдаем HTTPS/TCP 443 от {client} к {', '.join(eligible)} в chain=prerouting в течение 15 секунд. Правила только считают пакеты и не меняют маршрут.", False, True)))
                 time.sleep(15)
                 managed_after = read("Managed mangle after", f'/ip firewall mangle print stats detail where comment={ros_q(MANGLE_COMMENT)}')
                 managed_count = routeros_counter(managed_after, "packets")
@@ -5910,7 +5910,9 @@ class App(QMainWindow):
                 conntrack_any = any("conntrack=found" in item for item in results)
                 policy_seen = policy_delta is not None and policy_delta > 0
                 confirmed = exact_observed and conntrack_any and policy_seen
-                self.q.put(("DIAGOUT", ("Результат реального клиента", "\n".join(results) + f"\n\nИТОГ: {'ПОДТВЕРЖДЕНО — пакеты выбранного клиента к IP сервиса наблюдались в prerouting, есть conntrack и вырос счётчик managed Mangle.' if confirmed else 'НЕ ПОДТВЕРЖДЕНО — не хватает доказательств прохождения реального трафика клиента через policy routing.')}", not confirmed, True)))
+                verdict = ("СИЛЬНОЕ ПОДТВЕРЖДЕНИЕ: пакеты клиента к IP сервиса наблюдались в prerouting, найдена conntrack-запись и вырос managed Mangle."
+                           if confirmed else "НЕ ПОДТВЕРЖДЕНО: не хватает наблюдений реального трафика клиента и/или признаков срабатывания managed Mangle.")
+                self.q.put(("DIAGOUT", ("Результат реального клиента", "\n".join(results) + f"\n\nИТОГ: {verdict}\nОГРАНИЧЕНИЕ: managed Mangle counter общий для правила, а RouterOS conntrack не показывает routing-mark конкретного пакета. Это сильная корреляция по узкому временному окну, но не абсолютное доказательство egress-интерфейса каждого пакета.", not confirmed, True)))
                 self.q.put(("DIAGOUT", ("Managed Mangle counters", managed_after, False, True)))
             finally:
                 cleanup_failed = False

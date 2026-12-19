@@ -5878,7 +5878,7 @@ class App(QMainWindow):
                 lines.append("Причина: conntrack не показал соединение указанного LAN-клиента с тестовым IP.")
             if not tls_ok:
                 lines.append("Причина: с этого ПК не удалось завершить TLS-соединение с сервисом.")
-            self.q.put(("DIAGOUT", ("Результат активного теста сервиса", "\\n".join(lines), not passed, True)))
+            self.q.put(("DIAGOUT", ("Результат активного теста сервиса", "\n".join(lines), not passed, True)))
             self.q.put(("DIAGOUT", ("Conntrack raw evidence", conntrack or "Запись не найдена.", not conntrack_found, True)))
             self.q.put(("DIAGOUT", ("Mangle counters after probe", mangle_after, False, True)))
             self.q.put(("DIAGOUT", ("WireGuard peer counters after probe", peer_after, False, True)))

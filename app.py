@@ -5913,11 +5913,14 @@ class App(QMainWindow):
                 self.q.put(("DIAGOUT", ("Результат реального клиента", "\n".join(results) + f"\n\nИТОГ: {'ПОДТВЕРЖДЕНО — пакеты выбранного клиента к IP сервиса наблюдались в prerouting, есть conntrack и вырос счётчик managed Mangle.' if confirmed else 'НЕ ПОДТВЕРЖДЕНО — не хватает доказательств прохождения реального трафика клиента через policy routing.')}", not confirmed, True)))
                 self.q.put(("DIAGOUT", ("Managed Mangle counters", managed_after, False, True)))
             finally:
+                cleanup_failed = False
                 for comment in reversed(added):
                     cleanup = self.cmd(router, f'/ip firewall mangle remove [find where comment={ros_q(comment)}]', timeout=20)
                     if routeros_command_error(cleanup):
+                        cleanup_failed = True
                         self.q.put(("DIAGOUT", ("ОШИБКА очистки", f"Не удалось удалить временное правило {comment}: {cleanup}", True, True)))
-                self.q.put(("DIAGOUT", ("Очистка", "Временные наблюдательные правила удалены.", False, True)))
+                if not cleanup_failed:
+                    self.q.put(("DIAGOUT", ("Очистка", "Временные наблюдательные правила удалены.", False, True)))
             self.q.put(("LOG", f"Client service observation {client} → {domain} completed."))
         self.run_job(f"Наблюдение реального трафика {client} → {domain}…", job)
 

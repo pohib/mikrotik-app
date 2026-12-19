@@ -5910,7 +5910,7 @@ class App(QMainWindow):
                 http_code = int(code_match.group(1)) if code_match else None
                 fetch_ok = bool(status_match and status_match.group(1).lower() == "finished") or http_code is not None
                 http_ok = http_code is not None and 100 <= http_code < 600
-                passed = fetch_ok and http_ok and rule_packets is not None and rule_packets > 0 and peer_tx_delta is not None and peer_tx_delta > 0
+                passed = fetch_ok and http_ok and rule_packets is not None and rule_packets > 0 and peer_tx_delta is not None and peer_tx_delta > 0 and peer_rx_delta is not None and peer_rx_delta > 0
                 report = [
                     f"Сервис: {domain}",
                     f"Тестовый IPv4: {address}",

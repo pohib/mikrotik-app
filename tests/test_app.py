@@ -46,6 +46,11 @@ class FakeWireGuardAddressRouter:
 
         address_match = re.search(r'address="([^"]+)"', command)
         address = address_match.group(1) if address_match else None
+        if "print terse" in command:
+            return "\\n".join(
+                f'{index} address="{item}" interface="furynet-wg"'
+                for index, item in enumerate(self.addresses)
+            )
         if "print count-only" in command:
             return str(sum(item == address for item in self.addresses))
         if " remove " in command:
@@ -57,16 +62,15 @@ class FakeWireGuardAddressRouter:
         raise AssertionError(f"Unexpected RouterOS command: {command}")
 
 
-def test_wireguard_profile_replace_removes_only_previous_profile_address():
+def test_wireguard_profile_replace_removes_stale_ipv4_addresses_even_without_saved_previous():
     router = FakeWireGuardAddressRouter(["10.8.0.34/32", "192.0.2.10/32"])
 
     manager.reconcile_wireguard_address(
         router, "furynet-wg", "10.8.0.144/32",
-        previous_address="10.8.0.34/32", mode="replace",
+        previous_address="", mode="replace",
     )
 
-    assert router.addresses == ["192.0.2.10/32", "10.8.0.144/32"]
-    assert not any("192.0.2.10/32" in command for command in router.commands)
+    assert router.addresses == ["10.8.0.144/32"]
 
 
 def test_wireguard_profile_add_mode_preserves_all_existing_addresses():

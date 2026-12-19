@@ -660,7 +660,7 @@ def test_routeros_peer_counters_parse_rx_and_tx():
 
 def test_routeros_address_list_contains_exact_ip_and_subnet():
     output = (
-        '0 D address=142.251.154.4 list="vpn_domains" comment="created for youtube.com."\\n'
+        '0 D address=142.251.154.4 list="vpn_domains" comment="created for youtube.com."\n'
         '1 address=203.0.113.0/24 list="vpn_domains"'
     )
     assert manager.routeros_address_list_contains(output, "142.251.154.4")

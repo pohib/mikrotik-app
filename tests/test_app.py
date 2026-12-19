@@ -735,7 +735,7 @@ def test_routeros_counter_parses_tabular_print_stats_output():
 
 
 def test_routeros_counter_parses_scaled_peer_counters():
-    assert manager.routeros_counter('rx=2.2KiB tx=25.4KiB', 'tx') == 25400
+    assert manager.routeros_counter('rx=2.2KiB tx=25.4KiB', 'tx') == 26009
 
 
 def test_routeros_lan_client_candidates_merge_dhcp_and_arp_and_filter_subnet():

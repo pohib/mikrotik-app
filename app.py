@@ -972,19 +972,18 @@ def routeros_peer_counters(output):
 def routeros_connection_reply_seen(output):
     """Return True/False when RouterOS conntrack exposes the seen-reply flag."""
     text = str(output or "")
-    if re.search(r"\\bseen-reply=yes\\b", text, re.I):
+    if re.search(r"\bseen-reply=yes\b", text, re.I):
         return True
-    if re.search(r"\\bseen-reply=no\\b", text, re.I):
+    if re.search(r"\bseen-reply=no\b", text, re.I):
         return False
     for line in text.splitlines():
-        if re.search(r"\\bprotocol=tcp\\b", line, re.I):
-            flags = re.match(r"^\\s*\\d+\\s+([A-Z]+)", line)
+        if re.search(r"\bprotocol=tcp\b", line, re.I):
+            flags = re.match(r"^\s*\d+\s+([A-Z]+)", line)
             if flags:
                 return "S" in flags.group(1)
     if re.search(r"no such item|no entries|empty", text, re.I):
         return None
     return None
-
 
 def routeros_lan_client_candidates(dhcp_output, arp_output, lan_subnet):
     """Merge DHCP leases and ARP entries into unique, in-subnet IPv4 candidates."""

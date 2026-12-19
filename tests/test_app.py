@@ -710,7 +710,7 @@ def test_routeros_wan_nat_accepts_masquerade_and_static_src_nat_on_wan_ip():
 def test_routeros_general_wan_input_drop_protects_dns_without_explicit_allow():
     firewall = (
         '0 chain=input action=accept connection-state=established,related '
-        'in-interface-list=WAN\\n'
+        'in-interface-list=WAN\n'
         '1 chain=input action=drop in-interface-list=WAN'
     )
     explicit_dns_allow = (

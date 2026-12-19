@@ -714,7 +714,7 @@ def test_routeros_general_wan_input_drop_protects_dns_without_explicit_allow():
         '1 chain=input action=drop in-interface-list=WAN'
     )
     explicit_dns_allow = (
-        firewall + '\\n2 chain=input action=accept protocol=udp dst-port=53 '
+        firewall + '\n2 chain=input action=accept protocol=udp dst-port=53 '
         'in-interface-list=WAN'
     )
     assert manager.routeros_wan_input_drop(firewall, "WAN")

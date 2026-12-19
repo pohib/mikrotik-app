@@ -937,7 +937,7 @@ def parse_terse(text):
 def routeros_counter(output, field):
     """Read RouterOS key=value counters and the tabular print-stats format."""
     text = str(output or "")
-    match = re.search(rf"\\b{re.escape(field)}=([\\d.]+)(KiB|MiB|GiB|TiB|kB|MB|GB|TB|[kMGT]?)\\b", text, re.I)
+    match = re.search(rf"\b{re.escape(field)}=([\d.]+)(KiB|MiB|GiB|TiB|kB|MB|GB|TB|[kMGT]?)\b", text, re.I)
     if match:
         value = float(match.group(1))
         unit = match.group(2).lower()
@@ -947,9 +947,12 @@ def routeros_counter(output, field):
         return int(value * scale[unit])
     if field.lower() in {"packets", "bytes"}:
         lines = [line.strip() for line in text.splitlines() if line.strip()]
-        header_index = next((i for i, line in enumerate(lines) if re.search(r"\bPACKETS\b", line, re.I) and re.search(r"\bBYTES\b", line, re.I)), None)
+        header_index = next((i for i, line in enumerate(lines)
+                             if not line.lower().startswith("columns:")
+                             and re.search(r"\bPACKETS\b", line, re.I)
+                             and re.search(r"\bBYTES\b", line, re.I)), None)
         if header_index is not None:
-            headers = re.split(r"\s+", lines[header_index].lstrip("# "))
+            headers = [token.strip(",") for token in re.split(r"\s+", lines[header_index].lstrip("# "))]
             try:
                 column = next(i for i, name in enumerate(headers) if name.lower() == field.lower())
             except StopIteration:
@@ -962,7 +965,6 @@ def routeros_counter(output, field):
                 if len(values) > value_index and values[value_index].isdigit():
                     return int(values[value_index])
     return None
-
 
 def routeros_peer_counters(output):
     return routeros_counter(output, "rx"), routeros_counter(output, "tx")

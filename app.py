@@ -5831,7 +5831,7 @@ class App(QMainWindow):
 
             dns_output = read("DNS resolve", f":put [:resolve {ros_q(domain)}]")
             resolved = []
-            for candidate in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9])", dns_output):
+            for candidate in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])", dns_output):
                 try:
                     ipaddress.IPv4Address(candidate)
                     if candidate not in resolved:
@@ -5945,7 +5945,7 @@ class App(QMainWindow):
                 "",
                 "ОГРАНИЧЕНИЕ: этот тест проверяет исходящий HTTPS с самого MikroTik через выбранную routing table. Он не подтверждает прохождение пакетов реального LAN-клиента через prerouting mangle, поскольку удалённый роутер не имеет доступа к настраиваемой LAN-подсети.",
             ))
-            self.q.put(("DIAGOUT", ("Результат активного HTTPS-теста", "\\n".join(report), not passed, True)))
+            self.q.put(("DIAGOUT", ("Результат активного HTTPS-теста", "\n".join(report), not passed, True)))
             self.q.put(("DIAGOUT", ("RouterOS fetch output", fetch_output or "Нет вывода.", not passed, True)))
             if mangle_after:
                 self.q.put(("DIAGOUT", ("Счётчики временного output mangle", mangle_after, False, True)))

@@ -725,9 +725,9 @@ def test_routeros_general_wan_input_drop_protects_dns_without_explicit_allow():
 
 def test_routeros_counter_parses_tabular_print_stats_output():
     output = (
-        "Columns: CHAIN, ACTION, BYTES, PACKETS\\n"
-        "# CHAIN ACTION BYTES PACKETS\\n"
-        ";;; VPN-MANAGER-TEMP-SERVICE-TEST\\n"
+        "Columns: CHAIN, ACTION, BYTES, PACKETS\n"
+        "# CHAIN ACTION BYTES PACKETS\n"
+        ";;; VPN-MANAGER-TEMP-SERVICE-TEST\n"
         "1 output mark-routing 240 4"
     )
     assert manager.routeros_counter(output, "packets") == 4
@@ -740,13 +740,13 @@ def test_routeros_counter_parses_scaled_peer_counters():
 
 def test_routeros_lan_client_candidates_merge_dhcp_and_arp_and_filter_subnet():
     dhcp = (
-        '0 D address=192.168.0.20 mac-address=AA:BB:CC:DD:EE:01 status=bound\\n'
-        '1 X address=192.168.0.30 mac-address=AA:BB:CC:DD:EE:02 status=waiting\\n'
+        '0 D address=192.168.0.20 mac-address=AA:BB:CC:DD:EE:01 status=bound\n'
+        '1 X address=192.168.0.30 mac-address=AA:BB:CC:DD:EE:02 status=waiting\n'
         '2 D address=192.168.1.40 mac-address=AA:BB:CC:DD:EE:03 status=bound'
     )
     arp = (
-        '0 D address=192.168.0.20 mac-address=AA:BB:CC:DD:EE:01 interface=bridge status=reachable\\n'
-        '1 D address=192.168.0.21 mac-address=AA:BB:CC:DD:EE:04 interface=bridge status=reachable\\n'
+        '0 D address=192.168.0.20 mac-address=AA:BB:CC:DD:EE:01 interface=bridge status=reachable\n'
+        '1 D address=192.168.0.21 mac-address=AA:BB:CC:DD:EE:04 interface=bridge status=reachable\n'
         '2 D address=192.168.0.22 mac-address=AA:BB:CC:DD:EE:05 interface=bridge status=incomplete'
     )
     found = manager.routeros_lan_client_candidates(dhcp, arp, '192.168.0.0/24')

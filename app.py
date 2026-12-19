@@ -4290,6 +4290,8 @@ class App(QMainWindow):
                 elif kind=="MANGLE_STATUS": self.on_mangle_status(payload)
                 elif kind=="DIAGBEGIN": self.diag_begin(payload)
                 elif kind=="DIAGOUT": self.diag_block(*payload)
+                elif kind=="CLIENT_DISCOVERED":
+                    if payload: self.client_input.setText(str(payload))
                 elif kind=="DOH_DIAGOUT":
                     self.render_doh_report(str(payload))
                 elif kind=="DOH_DIAGSTATUS":
@@ -5810,8 +5812,8 @@ class App(QMainWindow):
                 rows.append(f'{address} | MAC={client["mac"] or "неизвестен"} | source={"+".join(client["sources"])} | ping received={received}/3')
             self.q.put(("DIAGOUT", ("Проверка доступности LAN-клиентов", "\n".join(rows), not bool(alive), True)))
             if alive:
-                self.client_input.setText(alive[0]["address"])
-                self.q.put(("DIAGOUT", ("Живые клиенты", f"Найдено отвечающих устройств: {len(alive)}. В поле IP выбран первый отвечающий адрес {alive[0]['address']}. Можно выбрать другой IP из отчёта вручную.", False, True)))
+                self.q.put(("CLIENT_DISCOVERED", alive[0]["address"]))
+                self.q.put(("DIAGOUT", ("Живые клиенты", f"Найдено отвечающих устройств: {len(alive)}. В поле IP подставлен первый отвечающий адрес {alive[0]['address']}. Можно выбрать другой IP из отчёта вручную.", False, True)))
             else:
                 self.q.put(("DIAGOUT", ("Живые клиенты", "DHCP/ARP записи найдены, но ни один адрес не ответил на ping. Это не доказывает отсутствие устройства: ICMP может блокироваться.", True, True)))
             self.q.put(("LOG", f"LAN client discovery: {len(alive)}/{len(candidates)} responded to ping."))
@@ -5879,7 +5881,7 @@ class App(QMainWindow):
                     comment = f"{marker}-{index}"
                     command = (
                         f'/ip firewall mangle add chain=prerouting action=passthrough '
-                        f'src-address={client} dst-address={address} in-interface={ros_q(profile["lan_interface"])} '
+                        f'src-address={client} dst-address={address} protocol=tcp dst-port=443 in-interface={ros_q(profile["lan_interface"])} '
                         f'comment={ros_q(comment)} place-before=0'
                     )
                     read("Temporary observation rule", command)

@@ -2493,8 +2493,8 @@ class App(QMainWindow):
         domain_box.addWidget(self.domain_diag_input,1)
         domain_test=QPushButton("Проверить DNS → IP → VPN-list"); domain_test.setObjectName("QuietButton"); domain_test.clicked.connect(self.diagnose_domain_route)
         domain_box.addWidget(domain_test)
-        service_test=QPushButton("Тест HTTPS через VPN-маршрут"); service_test.setObjectName("PrimaryButton"); service_test.clicked.connect(self.test_service_vpn_route)
-        service_test.setToolTip("Создаёт реальное HTTPS-соединение с этого ПК к IP сервиса и сверяет LAN source IP, address-list, активный VPN route, conntrack и дельты Mangle/WireGuard.")
+        service_test=QPushButton("Тест HTTPS на роутере через VPN"); service_test.setObjectName("PrimaryButton"); service_test.clicked.connect(self.test_service_vpn_route)
+        service_test.setToolTip("Выполняет HTTPS-запрос непосредственно на MikroTik через выбранную VPN routing table. LAN-клиент не требуется; временное output mangle правило удаляется после теста.")
         domain_box.addWidget(service_test); p.layout().addLayout(domain_box)
         self.diag_text=QTextEdit(); self.diag_text.setObjectName("DiagView"); self.diag_text.setReadOnly(True); self.diag_text.setAcceptRichText(False); self.diag_text.setPlaceholderText("Результаты диагностики появятся здесь…"); self.diag_text.setMinimumHeight(300); p.layout().addWidget(self.diag_text,1)
         l.addWidget(p,1); return w
@@ -5807,17 +5807,10 @@ class App(QMainWindow):
 
     def test_service_vpn_route(self):
         raw_domain = self.domain_diag_input.text().strip()
-        raw_client = self.client_input.text().strip()
         try:
             domain, kind = normalize_target(raw_domain)
             if kind != "Домен":
                 raise ValueError("Для теста сервиса укажи домен, например youtube.com.")
-            if not raw_client:
-                raise ValueError("Укажи IPv4 этого Windows-ПК в LAN. Тест создаёт соединение именно с компьютера, на котором запущено приложение.")
-            client_addr = ipaddress.ip_address(raw_client)
-            if client_addr.version != 4 or client_addr not in ipaddress.ip_network(self.settings["lan_subnet"], strict=False):
-                raise ValueError(f"IP клиента должен быть IPv4-адресом из LAN-подсети {self.settings['lan_subnet']}.")
-            client_ip = str(client_addr)
         except Exception as exc:
             QMessageBox.warning(self, "Параметры теста сервиса", str(exc))
             return
@@ -5826,19 +5819,19 @@ class App(QMainWindow):
 
         def job():
             router = self.router_conn()
-            self.q.put(("DIAGBEGIN", f"Активный HTTPS-тест маршрута сервиса {domain}"))
-            self.q.put(("DIAGOUT", ("Метод проверки",
-                "Приложение с этого ПК откроет новое TLS/HTTPS-соединение напрямую к IPv4-адресу сервиса. На MikroTik сравниваются address-list, активный маршрут VPN, conntrack клиента, счётчики Mangle и байты WireGuard до/после. Конфигурация роутера не изменяется.", False, True)))
+            self.q.put(("DIAGBEGIN", f"Удалённый HTTPS-тест сервиса через VPN: {domain}"))
+            self.q.put(("DIAGOUT", ("Режим проверки",
+                "Тест выполняется непосредственно на MikroTik через SSH. LAN-клиент и доступ к настраиваемой подсети не нужны. Для одного тестового HTTPS-запроса создаётся временное узкое mangle/output правило только на выбранный IPv4 и TCP/443; после запроса оно удаляется. Постоянная конфигурация не изменяется.", False, True)))
 
             def read(title, command):
-                output = self.cmd(router, command, timeout=20)
+                output = self.cmd(router, command, timeout=30)
                 if str(output).strip().startswith("ERROR:"):
                     raise RuntimeError(f"{title}: {output}")
                 return str(output)
 
             dns_output = read("DNS resolve", f":put [:resolve {ros_q(domain)}]")
             resolved = []
-            for candidate in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])", dns_output):
+            for candidate in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9])", dns_output):
                 try:
                     ipaddress.IPv4Address(candidate)
                     if candidate not in resolved:
@@ -5846,7 +5839,7 @@ class App(QMainWindow):
                 except ValueError:
                     pass
             if not resolved:
-                raise RuntimeError(f"RouterOS не вернул IPv4 для {domain}. Проверь DNS и DNS FWD.")
+                raise RuntimeError(f"RouterOS не вернул IPv4 для {domain}. Проверка остановлена до изменения firewall.")
 
             candidates = []
             for address in resolved:
@@ -5857,101 +5850,107 @@ class App(QMainWindow):
                 in_list = routeros_address_list_contains(list_output, address)
                 via_wg = routeros_active_route_uses_interface(route_output, profile["wg_interface"])
                 self.q.put(("DIAGOUT", (f"Предварительная проверка {address}",
-                    f"address-list={in_list}; активный маршрут через {profile['wg_interface']}={via_wg}\n{route_output.strip() or 'Маршрут не найден'}", not (in_list and via_wg), True)))
+                    f"address-list={in_list}; активный маршрут через {profile['wg_interface']}={via_wg}\\n{route_output.strip() or 'Маршрут не найден'}", not (in_list and via_wg), True)))
                 if in_list and via_wg:
-                    candidates.append((address, route_output))
+                    candidates.append(address)
             if not candidates:
-                raise RuntimeError(f"Ни один IPv4-адрес {domain} одновременно не найден в {profile['address_list']} и не имеет активного маршрута через {profile['wg_interface']}. Новый конфиг/список целей пока не подтверждён.")
+                raise RuntimeError(f"Ни один IPv4-адрес {domain} одновременно не найден в {profile['address_list']} и не имеет активного маршрута через {profile['wg_interface']}. HTTPS-тест не запускался.")
 
-            address = candidates[0][0]
-            # UDP connect obtains the OS-selected local address without sending a packet.
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route_probe:
-                route_probe.connect((address, 443))
-                detected_client_ip = route_probe.getsockname()[0]
-            if detected_client_ip != client_ip:
-                raise RuntimeError(
-                    f"Приложение запущено не на указанном LAN-клиенте: ОС выбрала source IP {detected_client_ip}, "
-                    f"а введён {client_ip}. Запусти тест на нужном устройстве или укажи его фактический IP."
-                )
-
-            mangle_before = read("Mangle counters",
-                f'/ip firewall mangle print stats detail where comment={ros_q(MANGLE_COMMENT)}')
-            peer_before = read("WireGuard peer counters",
-                f"/interface wireguard peers print detail where interface={ros_q(profile['wg_interface'])}")
-            mangle_packets_before = routeros_counter(mangle_before, "packets")
-            peer_rx_before, peer_tx_before = routeros_peer_counters(peer_before)
-
-            self.q.put(("DIAGOUT", ("HTTPS probe",
-                f"Открывается новое TLS-соединение {client_ip} → {domain} ({address}:443), SNI={domain}.", False, True)))
+            address = candidates[0]
+            marker = f"VPN-MANAGER-TEMP-SERVICE-TEST-{int(time.time())}"
+            rule_added = False
+            passed = False
+            report = []
+            fetch_output = ""
+            mangle_after = ""
+            peer_after = ""
+            mangle_delta = None
+            peer_tx_delta = None
+            peer_rx_delta = None
             try:
-                probe = probe_https_service(domain, address, timeout=12)
-            except Exception as exc:
-                probe = None
-                probe_error = str(exc)
-            else:
-                probe_error = ""
+                mangle_before = read("WireGuard peer counters",
+                    f"/interface wireguard peers print detail where interface={ros_q(profile['wg_interface'])}")
+                peer_rx_before, peer_tx_before = routeros_peer_counters(mangle_before)
 
-            # Read counters and conntrack immediately after the real client-side request.
-            mangle_after = read("Mangle counters after probe",
-                f'/ip firewall mangle print stats detail where comment={ros_q(MANGLE_COMMENT)}')
-            peer_after = read("WireGuard peer counters after probe",
-                f"/interface wireguard peers print detail where interface={ros_q(profile['wg_interface'])}")
-            conntrack = read("Client conntrack",
-                f'/ip firewall connection print detail where src-address~{ros_q(client_ip)} and dst-address~{ros_q(address)}')
-            mangle_packets_after = routeros_counter(mangle_after, "packets")
-            peer_rx_after, peer_tx_after = routeros_peer_counters(peer_after)
-            mangle_delta = None if mangle_packets_before is None or mangle_packets_after is None else mangle_packets_after - mangle_packets_before
-            peer_tx_delta = None if peer_tx_before is None or peer_tx_after is None else peer_tx_after - peer_tx_before
-            peer_rx_delta = None if peer_rx_before is None or peer_rx_after is None else peer_rx_after - peer_rx_before
-            conntrack_found = bool(conntrack.strip()) and not conntrack.strip().startswith("ERROR:")
-            tls_ok = probe is not None
-            route_ok = bool(candidates)
-            list_ok = True
-            passed = tls_ok and route_ok and list_ok and conntrack_found and mangle_delta is not None and mangle_delta > 0 and peer_tx_delta is not None and peer_tx_delta > 0
+                add_rule = (
+                    f'/ip firewall mangle add chain=output action=mark-routing '
+                    f'new-routing-mark={ros_q(profile["route_table"])} passthrough=no '
+                    f'protocol=tcp dst-port=443 dst-address={address} '
+                    f'comment={ros_q(marker)} place-before=0'
+                )
+                read("Create temporary output routing rule", add_rule)
+                rule_added = True
+                self.q.put(("DIAGOUT", ("Временное правило",
+                    f"Добавлено правило только для локального HTTPS-запроса роутера к {address}:443; routing-mark={profile['route_table']}.", False, True)))
 
-            lines = [
-                f"Сервис: {domain}",
-                f"Тестовый IPv4: {address}",
-                f"LAN-клиент: {client_ip} (source IP ОС: {detected_client_ip})",
-                f"Address-list {profile['address_list']}: OK",
-                f"Активный маршрут {profile['route_table']} → {profile['wg_interface']}: OK",
-                f"TLS/HTTPS: {'OK' if tls_ok else 'ОШИБКА'}",
-            ]
-            if probe:
-                lines.extend((f"TLS version: {probe['tls_version']}", f"HTTP: {probe['http_status']}", f"Source IP сокета: {probe['source_ip']}"))
-            else:
-                lines.append(f"Ошибка HTTPS: {probe_error}")
-            lines.extend((
-                f"Conntrack клиента к сервису: {'найден' if conntrack_found else 'НЕ найден'}",
-                f"Прирост Mangle packets: {mangle_delta if mangle_delta is not None else 'нет данных'}",
-                f"Прирост WireGuard TX: {peer_tx_delta if peer_tx_delta is not None else 'нет данных'} bytes",
-                f"Прирост WireGuard RX: {peer_rx_delta if peer_rx_delta is not None else 'нет данных'} bytes",
-                "Примечание: счётчики Mangle и WireGuard глобальные; для чистой корреляции останови прочие активные VPN-передачи на время теста.",
+                fetch_command = (
+                    f':local r [/tool fetch url={ros_q("https://" + domain + "/")} '
+                    f'address={address} http-method=head output=user as-value]; '
+                    ':put ("fetch-status=" . ($r->"status")); '
+                    ':put ("http-code=" . ($r->"code"))'
+                )
+                try:
+                    fetch_output = read("HTTPS fetch", fetch_command)
+                except Exception as exc:
+                    fetch_output = f"FETCH-ERROR: {exc}"
+
+                mangle_after = read("Temporary output rule counters",
+                    f'/ip firewall mangle print stats detail where comment={ros_q(marker)}')
+                peer_after = read("WireGuard peer counters after probe",
+                    f"/interface wireguard peers print detail where interface={ros_q(profile['wg_interface'])}")
+                rule_packets = routeros_counter(mangle_after, "packets")
+                peer_rx_after, peer_tx_after = routeros_peer_counters(peer_after)
+                peer_tx_delta = None if peer_tx_before is None or peer_tx_after is None else peer_tx_after - peer_tx_before
+                peer_rx_delta = None if peer_rx_before is None or peer_rx_after is None else peer_rx_after - peer_rx_before
+                status_match = re.search(r"fetch-status=([\\w-]+)", fetch_output, re.I)
+                code_match = re.search(r"http-code=(\\d+)", fetch_output, re.I)
+                fetch_ok = bool(status_match and status_match.group(1).lower() == "finished")
+                http_code = int(code_match.group(1)) if code_match else None
+                http_ok = http_code is not None and 200 <= http_code < 500
+                passed = fetch_ok and http_ok and rule_packets is not None and rule_packets > 0 and peer_tx_delta is not None and peer_tx_delta > 0
+                report = [
+                    f"Сервис: {domain}",
+                    f"Тестовый IPv4: {address}",
+                    f"Routing table: {profile['route_table']}",
+                    f"VPN interface: {profile['wg_interface']}",
+                    f"Временное output mangle правило: {rule_packets if rule_packets is not None else 'счётчик недоступен'} packets",
+                    f"HTTPS fetch status: {status_match.group(1) if status_match else 'не получен'}",
+                    f"HTTP status code: {http_code if http_code is not None else 'не получен'}",
+                    f"WireGuard TX delta: {peer_tx_delta if peer_tx_delta is not None else 'нет данных'} bytes",
+                    f"WireGuard RX delta: {peer_rx_delta if peer_rx_delta is not None else 'нет данных'} bytes",
+                    "",
+                    "ИТОГ: " + ("PASS — роутер выполнил HTTPS-запрос к сервису через выбранную VPN routing table." if passed else "FAIL/INCONCLUSIVE — реальный HTTPS-проход через VPN не подтверждён."),
+                ]
+                if not fetch_ok:
+                    report.append("Причина: RouterOS fetch не завершился со статусом finished.")
+                if not http_ok:
+                    report.append("Причина: HTTP-код отсутствует либо указывает на ошибку сервера/запроса.")
+                if rule_packets is None or rule_packets == 0:
+                    report.append("Причина: временное output mangle правило не увидело исходящий HTTPS-пакет.")
+                if peer_tx_delta is None or peer_tx_delta <= 0:
+                    report.append("Причина: счётчик WireGuard TX не увеличился или недоступен.")
+            finally:
+                if rule_added:
+                    cleanup = self.cmd(router, f'/ip firewall mangle remove [find where comment={ros_q(marker)}]', timeout=20)
+                    if str(cleanup).strip().startswith("ERROR:"):
+                        report.append(f"ВНИМАНИЕ: не удалось удалить временное правило {marker}: {cleanup}")
+                        passed = False
+                    else:
+                        report.append("Временное правило теста удалено.")
+
+            report.extend((
                 "",
-                "ИТОГ: " + ("PASS — реальное HTTPS-соединение прошло по проверяемому VPN-пути." if passed else "INCONCLUSIVE/FAIL — прохождение через VPN не подтверждено; см. причины ниже."),
+                "ОГРАНИЧЕНИЕ: этот тест проверяет исходящий HTTPS с самого MikroTik через выбранную routing table. Он не подтверждает прохождение пакетов реального LAN-клиента через prerouting mangle, поскольку удалённый роутер не имеет доступа к настраиваемой LAN-подсети.",
             ))
-            if mangle_delta == 0:
-                lines.append("Причина: счётчик Mangle не увеличился. Проверь порядок правил, адрес назначения и FastTrack.")
-            elif mangle_delta is None:
-                lines.append("Причина: RouterOS не вернул распознаваемый счётчик Mangle.")
-            if peer_tx_delta == 0:
-                lines.append("Причина: счётчик TX WireGuard не увеличился во время теста.")
-            elif peer_tx_delta is None:
-                lines.append("Причина: не удалось прочитать байтовые счётчики WireGuard peer.")
-            if not conntrack_found:
-                lines.append("Причина: conntrack не показал соединение указанного LAN-клиента с тестовым IP.")
-            if not tls_ok:
-                lines.append("Причина: с этого ПК не удалось завершить TLS-соединение с сервисом.")
-            self.q.put(("DIAGOUT", ("Результат активного теста сервиса", "\n".join(lines), not passed, True)))
-            self.q.put(("DIAGOUT", ("Conntrack raw evidence", conntrack or "Запись не найдена.", not conntrack_found, True)))
-            self.q.put(("DIAGOUT", ("Mangle counters after probe", mangle_after, False, True)))
-            self.q.put(("DIAGOUT", ("WireGuard peer counters after probe", peer_after, False, True)))
-            if probe:
-                self.q.put(("LOG", f"HTTPS probe {domain} → {address}: TLS {probe['tls_version']}; {probe['http_status']}; итог {'PASS' if passed else 'INCONCLUSIVE/FAIL'}."))
-            else:
-                self.q.put(("LOG", f"HTTPS probe {domain} → {address} failed: {probe_error}."))
+            self.q.put(("DIAGOUT", ("Результат активного HTTPS-теста", "\\n".join(report), not passed, True)))
+            self.q.put(("DIAGOUT", ("RouterOS fetch output", fetch_output or "Нет вывода.", not passed, True)))
+            if mangle_after:
+                self.q.put(("DIAGOUT", ("Счётчики временного output mangle", mangle_after, False, True)))
+            if peer_after:
+                self.q.put(("DIAGOUT", ("Счётчики WireGuard peer", peer_after, False, True)))
+            self.q.put(("LOG", f"Router-side HTTPS VPN test {domain} → {address}: {'PASS' if passed else 'FAIL/INCONCLUSIVE'}."))
 
-        self.run_job(f"Активный тест сервиса {domain} через VPN…", job)
+        self.run_job(f"Проверка HTTPS {domain} через VPN на MikroTik…", job)
 
     def show_policy_counters(self):
         self.run_diag_commands("Счётчики Mangle / NAT / DNS",[

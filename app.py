@@ -936,7 +936,7 @@ def parse_terse(text):
 
 def routeros_counter(output, field):
     """Return a RouterOS packet/byte counter, or None when it is absent."""
-    match = re.search(rf"\\b{re.escape(field)}=(\\d+)\\b", str(output), re.I)
+    match = re.search(rf"\b{re.escape(field)}=(\d+)\b", str(output), re.I)
     return int(match.group(1)) if match else None
 
 
@@ -980,7 +980,7 @@ def probe_https_service(domain, address, timeout=10):
         context = ssl.create_default_context()
         with context.wrap_socket(raw_socket, server_hostname=domain) as tls_socket:
             tls_socket.settimeout(timeout)
-            request = f"HEAD / HTTP/1.1\\r\\nHost: {domain}\\r\\nConnection: close\\r\\nUser-Agent: MikroTik-VPN-Manager-diagnostic\\r\\n\\r\\n"
+            request = f"HEAD / HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\nUser-Agent: MikroTik-VPN-Manager-diagnostic\r\n\r\n"
             tls_socket.sendall(request.encode("ascii"))
             response = tls_socket.recv(1024).decode("iso-8859-1", errors="replace")
             status = response.splitlines()[0] if response else "TLS established; no HTTP response"
@@ -5775,7 +5775,7 @@ class App(QMainWindow):
 
             dns_output = read("DNS resolve", f":put [:resolve {ros_q(domain)}]")
             resolved = []
-            for candidate in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9])", dns_output):
+            for candidate in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])", dns_output):
                 try:
                     ipaddress.IPv4Address(candidate)
                     if candidate not in resolved:

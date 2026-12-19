@@ -683,7 +683,7 @@ def test_routeros_active_route_requires_active_wireguard_gateway():
     )
     assert manager.routeros_active_route_uses_interface(active, "furynet-wg")
     assert not manager.routeros_active_route_uses_interface(inactive, "furynet-wg")
-    assert not manager.routeros_active_route_uses_interface(wan, "furynet-wg")
+    assert not manager.routeros_active_route_uses_interface(wan, "furynet-wg")\n    assert manager.routeros_active_route_uses_interface(wan, "WAN")
 
 
 def test_routeros_wan_nat_accepts_masquerade_and_static_src_nat_on_wan_ip():

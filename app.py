@@ -965,7 +965,7 @@ def routeros_active_route_uses_interface(output, interface):
         if "A" not in row["flags"] or "I" in row["flags"] or "X" in row["flags"]:
             continue
         gateways = ",".join((fields.get("gateway", ""), fields.get("immediate-gw", "")))
-        if any(part.split("%", 1)[0].strip() == interface for part in gateways.split(",") if part.strip()):
+        if any(part.strip() == interface or part.rsplit("%", 1)[-1].strip() == interface for part in gateways.split(",") if part.strip()):
             return True
     return False
 

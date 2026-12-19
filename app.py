@@ -935,13 +935,74 @@ def parse_terse(text):
 
 
 def routeros_counter(output, field):
-    """Return a RouterOS packet/byte counter, or None when it is absent."""
-    match = re.search(rf"\b{re.escape(field)}=(\d+)\b", str(output), re.I)
-    return int(match.group(1)) if match else None
+    """Read RouterOS key=value counters and the tabular print-stats format."""
+    text = str(output or "")
+    match = re.search(rf"\b{re.escape(field)}=([\d.]+)([kMGT]?)\b", text, re.I)
+    if match:
+        value = float(match.group(1))
+        scale = {"": 1, "k": 1000, "m": 1000000, "g": 1000000000, "t": 1000000000000}
+        return int(value * scale[match.group(2).lower()])
+    if field.lower() in {"packets", "bytes"}:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        header_index = next((i for i, line in enumerate(lines) if re.search(r"\bPACKETS\b", line, re.I) and re.search(r"\bBYTES\b", line, re.I)), None)
+        if header_index is not None:
+            headers = re.split(r"\s+", lines[header_index].lstrip("# "))
+            try:
+                column = next(i for i, name in enumerate(headers) if name.lower() == field.lower())
+            except StopIteration:
+                return None
+            for line in reversed(lines[header_index + 1:]):
+                if line.startswith(";;;") or line.lower().startswith("columns:"):
+                    continue
+                values = re.split(r"\s+", line.lstrip("# "))
+                if len(values) > column and values[column].isdigit():
+                    return int(values[column])
+    return None
 
 
 def routeros_peer_counters(output):
     return routeros_counter(output, "rx"), routeros_counter(output, "tx")
+
+
+def routeros_lan_client_candidates(dhcp_output, arp_output, lan_subnet):
+    """Merge DHCP leases and ARP entries into unique, in-subnet IPv4 candidates."""
+    network = ipaddress.ip_network(lan_subnet, strict=False)
+    clients = {}
+    for source, output in (("DHCP", dhcp_output), ("ARP", arp_output)):
+        for row in parse_terse(str(output)):
+            fields = row["f"]
+            raw_ip = fields.get("address", "")
+            try:
+                address = ipaddress.IPv4Address(raw_ip)
+            except ValueError:
+                continue
+            if address not in network:
+                continue
+            status = fields.get("status", "")
+            if source == "DHCP" and status and status.lower() not in {"bound", "waiting", "offered"}:
+                continue
+            if source == "ARP" and status.lower() in {"incomplete", "failed"}:
+                continue
+            key = str(address)
+            item = clients.setdefault(key, {"address": key, "mac": "", "sources": set(), "lease_status": "", "arp_status": ""})
+            item["sources"].add(source)
+            item["mac"] = item["mac"] or fields.get("mac-address", "")
+            if source == "DHCP":
+                item["lease_status"] = status
+            else:
+                item["arp_status"] = status
+    return [dict(item, sources=sorted(item["sources"])) for _, item in sorted(clients.items(), key=lambda pair: int(ipaddress.IPv4Address(pair[0])))]
+
+
+def routeros_ping_received(output):
+    text = str(output or "")
+    match = re.search(r"\breceived=(\d+)\b", text, re.I)
+    if match:
+        return int(match.group(1))
+    match = re.search(r"\bpacket-loss=(\d+(?:\.\d+)?)%", text, re.I)
+    if match and float(match.group(1)) < 100:
+        return 1
+    return 0
 
 
 def routeros_address_list_contains(output, address):
@@ -2484,7 +2545,7 @@ class App(QMainWindow):
         self.client_input=QLineEdit(); self.client_input.setPlaceholderText("IPv4 этого ПК в LAN, например 192.168.0.50")
         self.client_input.setToolTip("Для пассивной диагностики можно указать любой LAN-клиент. Для активного HTTPS-теста IP должен совпадать с адресом компьютера, на котором запущено приложение.")
         client_box.addWidget(self.client_input,1)
-        for label,fn in [("DHCP-клиенты",self.show_dhcp_clients),("Проверить IP клиента",self.diagnose_client),("Счётчики Mangle/DNS",self.show_policy_counters)]:
+        for label,fn in [("Найти живых LAN-клиентов",self.discover_live_clients),("DHCP / ARP",self.show_dhcp_clients),("Проверить IP клиента",self.diagnose_client),("Счётчики Mangle/DNS",self.show_policy_counters)]:
             b=QPushButton(label); b.clicked.connect(fn); client_box.addWidget(b)
         p.layout().addLayout(client_box)
         domain_box=QHBoxLayout()
@@ -2495,7 +2556,11 @@ class App(QMainWindow):
         domain_box.addWidget(domain_test)
         service_test=QPushButton("Тест HTTPS на роутере через VPN"); service_test.setObjectName("PrimaryButton"); service_test.clicked.connect(self.test_service_vpn_route)
         service_test.setToolTip("Выполняет HTTPS-запрос непосредственно на MikroTik через выбранную VPN routing table. LAN-клиент не требуется; временное output mangle правило удаляется после теста.")
-        domain_box.addWidget(service_test); p.layout().addLayout(domain_box)
+        domain_box.addWidget(service_test)
+        client_service_test=QPushButton("Проверить сервис с LAN-клиента"); client_service_test.setObjectName("QuietButton")
+        client_service_test.clicked.connect(self.test_service_from_client)
+        client_service_test.setToolTip("Выбери живой IP клиента, затем открой домен на этом устройстве во время 15-секундного окна наблюдения. Проверяются реальные prerouting-пакеты и conntrack.")
+        domain_box.addWidget(client_service_test); p.layout().addLayout(domain_box)
         self.diag_text=QTextEdit(); self.diag_text.setObjectName("DiagView"); self.diag_text.setReadOnly(True); self.diag_text.setAcceptRichText(False); self.diag_text.setPlaceholderText("Результаты диагностики появятся здесь…"); self.diag_text.setMinimumHeight(300); p.layout().addWidget(self.diag_text,1)
         l.addWidget(p,1); return w
 
@@ -5716,6 +5781,139 @@ class App(QMainWindow):
             ("DHCP leases","/ip dhcp-server lease print detail",25),
             ("ARP clients",f'/ip arp print detail where interface={ros_q(self.settings["lan_interface"])}',20),
         ],"Получение списка LAN-клиентов…")
+
+    def discover_live_clients(self):
+        """Discover clients from DHCP+ARP and actively ping each candidate from RouterOS."""
+        profile = dict(self.settings)
+        def job():
+            router = self.router_conn()
+            self.q.put(("DIAGBEGIN", "Поиск живых LAN-клиентов"))
+            dhcp = self.cmd(router, "/ip dhcp-server lease print terse", timeout=25)
+            arp = self.cmd(router, f'/ip arp print terse where interface={ros_q(profile["lan_interface"])}', timeout=20)
+            candidates = routeros_lan_client_candidates(dhcp, arp, profile["lan_subnet"])
+            self.q.put(("DIAGOUT", ("DHCP candidates", dhcp or "Нет DHCP leases.", False, True)))
+            self.q.put(("DIAGOUT", ("ARP candidates", arp or "Нет ARP entries.", False, True)))
+            if not candidates:
+                self.q.put(("DIAGOUT", ("Результат поиска", f"В DHCP и ARP не найдено IPv4-адресов из {profile['lan_subnet']}.", True, True)))
+                return
+            alive = []
+            rows = []
+            for client in candidates:
+                address = client["address"]
+                try:
+                    ping = self.cmd(router, f"/tool ping address={address} count=3 interval=300ms", timeout=15)
+                except Exception as exc:
+                    ping = "ERROR: " + str(exc)
+                received = routeros_ping_received(ping)
+                if received:
+                    alive.append(client)
+                rows.append(f'{address} | MAC={client["mac"] or "неизвестен"} | source={"+".join(client["sources"])} | ping received={received}/3')
+            self.q.put(("DIAGOUT", ("Проверка доступности LAN-клиентов", "\n".join(rows), not bool(alive), True)))
+            if alive:
+                self.client_input.setText(alive[0]["address"])
+                self.q.put(("DIAGOUT", ("Живые клиенты", f"Найдено отвечающих устройств: {len(alive)}. В поле IP выбран первый отвечающий адрес {alive[0]['address']}. Можно выбрать другой IP из отчёта вручную.", False, True)))
+            else:
+                self.q.put(("DIAGOUT", ("Живые клиенты", "DHCP/ARP записи найдены, но ни один адрес не ответил на ping. Это не доказывает отсутствие устройства: ICMP может блокироваться.", True, True)))
+            self.q.put(("LOG", f"LAN client discovery: {len(alive)}/{len(candidates)} responded to ping."))
+        self.run_job("Поиск и ping LAN-клиентов…", job)
+
+    def test_service_from_client(self):
+        raw_client = self.client_input.text().strip()
+        raw_domain = self.domain_diag_input.text().strip()
+        try:
+            client = ipaddress.IPv4Address(raw_client)
+            if client not in ipaddress.ip_network(self.settings["lan_subnet"], strict=False):
+                raise ValueError("IP клиента не входит в настроенную LAN-подсеть.")
+            domain, kind = normalize_target(raw_domain)
+            if kind != "Домен":
+                raise ValueError("Укажи домен сервиса, например youtube.com.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Проверка сервиса с клиента", str(exc))
+            return
+        answer = QMessageBox.information(
+            self, "Генерация трафика с клиента",
+            f"Сейчас начнётся 15-секундное наблюдение за {client} → {domain}. "
+            "На выбранном устройстве открой сайт или обнови страницу в браузере в течение этого окна. "
+            "Не закрывай соединение до окончания теста.",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Ok,
+        )
+        if answer != QMessageBox.StandardButton.Ok:
+            return
+        profile = dict(self.settings)
+        def job():
+            router = self.router_conn()
+            self.q.put(("DIAGBEGIN", f"Проверка реального LAN-клиента {client} → {domain}"))
+            def read(title, command):
+                output = self.cmd(router, command, timeout=25)
+                if routeros_command_error(output):
+                    raise RuntimeError(f"{title}: {routeros_command_error(output)}")
+                return str(output)
+            dns = read("DNS", f":put [:resolve {ros_q(domain)}]")
+            targets = []
+            for value in re.findall(r"(?<![0-9])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9])", dns):
+                try:
+                    ipaddress.IPv4Address(value)
+                    if value not in targets:
+                        targets.append(value)
+                except ValueError:
+                    pass
+            if not targets:
+                raise RuntimeError(f"RouterOS не разрешил {domain} в IPv4.")
+            targets = targets[:5]
+            eligible = []
+            for address in targets:
+                listed = read("Address-list", f"/ip firewall address-list print terse where list={ros_q(profile['address_list'])} and address={address}")
+                routes = read("VPN route", f"/ip route print terse where {address} in dst-address and routing-table={ros_q(profile['route_table'])}")
+                if routeros_address_list_contains(listed, address) and routeros_active_route_uses_interface(routes, profile["wg_interface"]):
+                    eligible.append(address)
+            if not eligible:
+                self.q.put(("DIAGOUT", ("Предварительная проверка", f"Ни один IPv4 {domain} не найден одновременно в address-list {profile['address_list']} и на активном маршруте через {profile['wg_interface']}.", True, True)))
+                return
+            marker = f"VPN-MANAGER-CLIENT-OBSERVE-{int(time.time())}"
+            added = []
+            results = []
+            try:
+                baseline = routeros_counter(read("Managed mangle baseline", f'/ip firewall mangle print stats detail where comment={ros_q(MANGLE_COMMENT)}'), "packets")
+                for index, address in enumerate(eligible):
+                    comment = f"{marker}-{index}"
+                    command = (
+                        f'/ip firewall mangle add chain=prerouting action=passthrough '
+                        f'src-address={client} dst-address={address} in-interface={ros_q(profile["lan_interface"])} '
+                        f'comment={ros_q(comment)} place-before=0'
+                    )
+                    read("Temporary observation rule", command)
+                    added.append(comment)
+                self.q.put(("DIAGOUT", ("Окно наблюдения", f"Наблюдаем {client} → {', '.join(eligible)} TCP/любые протоколы в chain=prerouting в течение 15 секунд. Правила только считают пакеты и не меняют маршрут.", False, True)))
+                time.sleep(15)
+                managed_after = read("Managed mangle after", f'/ip firewall mangle print stats detail where comment={ros_q(MANGLE_COMMENT)}')
+                managed_count = routeros_counter(managed_after, "packets")
+                policy_delta = None if baseline is None or managed_count is None else managed_count - baseline
+                for index, address in enumerate(eligible):
+                    comment = f"{marker}-{index}"
+                    stats = read("Client observation counters", f'/ip firewall mangle print stats detail where comment={ros_q(comment)}')
+                    observed = routeros_counter(stats, "packets")
+                    conntrack = read("Client conntrack", f'/ip firewall connection print detail where src-address~{ros_q(client)} and dst-address~{ros_q(address)}')
+                    found_conn = bool(re.search(r"\b(?:src-address|dst-address)=", conntrack)) and not re.search(r"no such item|no entries", conntrack, re.I)
+                    results.append(
+                        f"{address}: observed_packets={observed if observed is not None else 'unknown'}; "
+                        f"conntrack={'found' if found_conn else 'not found'}; "
+                        f"managed_mangle_delta={policy_delta if policy_delta is not None else 'unknown'}"
+                    )
+                exact_observed = any((routeros_counter(read("Observation counters", f'/ip firewall mangle print stats detail where comment={ros_q(f"{marker}-{i}")}'), "packets") or 0) > 0 for i in range(len(eligible)))
+                conntrack_any = any("conntrack=found" in item for item in results)
+                policy_seen = policy_delta is not None and policy_delta > 0
+                confirmed = exact_observed and conntrack_any and policy_seen
+                self.q.put(("DIAGOUT", ("Результат реального клиента", "\n".join(results) + f"\n\nИТОГ: {'ПОДТВЕРЖДЕНО — пакеты выбранного клиента к IP сервиса наблюдались в prerouting, есть conntrack и вырос счётчик managed Mangle.' if confirmed else 'НЕ ПОДТВЕРЖДЕНО — не хватает доказательств прохождения реального трафика клиента через policy routing.')}", not confirmed, True)))
+                self.q.put(("DIAGOUT", ("Managed Mangle counters", managed_after, False, True)))
+            finally:
+                for comment in reversed(added):
+                    cleanup = self.cmd(router, f'/ip firewall mangle remove [find where comment={ros_q(comment)}]', timeout=20)
+                    if routeros_command_error(cleanup):
+                        self.q.put(("DIAGOUT", ("ОШИБКА очистки", f"Не удалось удалить временное правило {comment}: {cleanup}", True, True)))
+                self.q.put(("DIAGOUT", ("Очистка", "Временные наблюдательные правила удалены.", False, True)))
+            self.q.put(("LOG", f"Client service observation {client} → {domain} completed."))
+        self.run_job(f"Наблюдение реального трафика {client} → {domain}…", job)
 
     def diagnose_client(self):
         raw=self.client_input.text().strip()

@@ -955,8 +955,9 @@ def routeros_counter(output, field):
                 if line.startswith(";;;") or line.lower().startswith("columns:"):
                     continue
                 values = re.split(r"\s+", line.lstrip("# "))
-                if len(values) > column and values[column].isdigit():
-                    return int(values[column])
+                value_index = column + 1 if values and values[0].isdigit() else column
+                if len(values) > value_index and values[value_index].isdigit():
+                    return int(values[value_index])
     return None
 
 

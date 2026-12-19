@@ -542,12 +542,12 @@ def reconcile_wireguard_address(router, interface, new_address, previous_address
             comment = fields.get("comment", "")
             if comment != "VPN-MANAGER:WireGuard address":
                 untagged.append(str(parsed))
-        if not parsed_previous and len(untagged) > 1:
+        if not targets and len(untagged) > 1:
             raise RuntimeError(
                 "Найдено несколько IPv4-адресов без метки приложения на WireGuard-интерфейсе. "
                 "Не удалось безопасно определить адрес предыдущего профиля; удаление остановлено."
             )
-        if not parsed_previous and len(untagged) == 1:
+        if not targets and len(untagged) == 1:
             targets.add(untagged[0])
 
         for address in sorted(targets):
